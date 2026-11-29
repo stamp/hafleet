@@ -22,6 +22,7 @@ linters:
         - (*github.com/stamp/hafleet/internal/server/store/sqlstore.Store).Close
     gosec:
       excludes:
+        - G104 # unhandled errors: covered by errcheck and its exclusions
         - G304 # file paths come from configuration
     misspell:
       ignore-rules:
