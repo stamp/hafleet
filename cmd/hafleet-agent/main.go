@@ -22,8 +22,12 @@ import (
 
 	"github.com/stamp/hafleet/internal/agent"
 	"github.com/stamp/hafleet/internal/agent/collect"
+	"github.com/stamp/hafleet/internal/agent/collect/apt"
+	"github.com/stamp/hafleet/internal/agent/collect/backupfiles"
+	"github.com/stamp/hafleet/internal/agent/collect/containers"
 	"github.com/stamp/hafleet/internal/agent/collect/haos"
 	"github.com/stamp/hafleet/internal/agent/collect/hostinfo"
+	"github.com/stamp/hafleet/internal/agent/hostfs"
 	"github.com/stamp/hafleet/internal/report"
 	"github.com/stamp/hafleet/internal/version"
 )
@@ -76,8 +80,13 @@ func run(mode string, once, dump bool) error {
 			}
 			cfg.Interval = d
 		}
+		root := env("HAFLEET_HOST_ROOT", "/host")
+		hfs := hostfs.New(root)
 		cfg.Collectors = []collect.Collector{
-			hostinfo.Collector{Root: env("HAFLEET_HOST_ROOT", "/host"), ProcRoot: "/proc"},
+			hostinfo.Collector{Root: root, ProcRoot: "/proc"},
+			apt.Collector{FS: hfs},
+			containers.Collector{Host: env("DOCKER_HOST", containers.DefaultHost), FS: hfs},
+			backupfiles.Collector{FS: hfs, Dir: env("HAFLEET_BACKUP_STATUS_DIR", backupfiles.DefaultDir)},
 		}
 
 	case report.KindHAOS:

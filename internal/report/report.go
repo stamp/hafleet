@@ -20,14 +20,15 @@ const (
 
 // Component types.
 const (
-	ComponentOS             = "os"
-	ComponentKernel         = "kernel"
-	ComponentOSPackageSet   = "os-package-set"
-	ComponentContainer      = "container"
-	ComponentHACore         = "ha-core"
-	ComponentHASupervisor   = "ha-supervisor"
-	ComponentHAApp          = "ha-app"
-	ComponentHAUpdateEntity = "ha-update-entity"
+	ComponentOS              = "os"
+	ComponentKernel          = "kernel"
+	ComponentOSPackageSet    = "os-package-set"
+	ComponentContainer       = "container"
+	ComponentHACore          = "ha-core"
+	ComponentHASupervisor    = "ha-supervisor"
+	ComponentHAApp           = "ha-app"
+	ComponentHAUpdateEntity  = "ha-update-entity"
+	ComponentContainerEngine = "container-engine"
 )
 
 // Report is a full snapshot of a host, sent on every interval.
@@ -63,16 +64,18 @@ type Host struct {
 
 // Component is anything with a version on the host.
 type Component struct {
-	Type            string            `json:"type"`
-	Name            string            `json:"name"`
-	Installed       string            `json:"installed,omitempty"`
-	Latest          string            `json:"latest,omitempty"`
-	UpdateAvailable bool              `json:"update_available,omitempty"`
-	Image           string            `json:"image,omitempty"`
-	Digest          string            `json:"digest,omitempty"`
-	Pending         int               `json:"pending,omitempty"`
-	PendingSecurity int               `json:"pending_security,omitempty"`
-	Extra           map[string]string `json:"extra,omitempty"`
+	Type            string `json:"type"`
+	Name            string `json:"name"`
+	Installed       string `json:"installed,omitempty"`
+	Latest          string `json:"latest,omitempty"`
+	UpdateAvailable bool   `json:"update_available,omitempty"`
+	Image           string `json:"image,omitempty"`
+	Digest          string `json:"digest,omitempty"`
+	Pending         int    `json:"pending,omitempty"`
+	PendingSecurity int    `json:"pending_security,omitempty"`
+	// Details lists item names, e.g. packages with pending security updates.
+	Details []string          `json:"details,omitempty"`
+	Extra   map[string]string `json:"extra,omitempty"`
 }
 
 // UpdatePolicy describes how a Linux host updates itself (unattended-upgrades).

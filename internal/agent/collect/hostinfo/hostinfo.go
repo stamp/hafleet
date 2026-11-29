@@ -11,12 +11,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/stamp/hafleet/internal/agent/hostfs"
 	"github.com/stamp/hafleet/internal/report"
 )
 
@@ -28,7 +30,7 @@ type Collector struct {
 
 func (Collector) Name() string { return "hostinfo" }
 
-func (c Collector) path(p string) string { return filepath.Join(c.Root, p) }
+func (c Collector) fs() hostfs.FS { return hostfs.New(c.Root) }
 
 func (c Collector) Collect(_ context.Context, r *report.Report) error {
 	var errs []error
@@ -36,9 +38,9 @@ func (c Collector) Collect(_ context.Context, r *report.Report) error {
 	r.Host.Hostname = c.hostname()
 	r.Host.Arch = runtime.GOARCH
 
-	osr, err := ReadOSRelease(c.path("etc/os-release"))
+	osr, err := c.readOSRelease("/etc/os-release")
 	if errors.Is(err, os.ErrNotExist) {
-		osr, err = ReadOSRelease(c.path("usr/lib/os-release"))
+		osr, err = c.readOSRelease("/usr/lib/os-release")
 	}
 	if err != nil {
 		errs = append(errs, fmt.Errorf("os-release: %w", err))
@@ -76,7 +78,7 @@ func (c Collector) Collect(_ context.Context, r *report.Report) error {
 }
 
 func (c Collector) hostname() string {
-	if b, err := os.ReadFile(c.path("etc/hostname")); err == nil {
+	if b, err := c.fs().ReadFile("/etc/hostname"); err == nil {
 		if h := strings.TrimSpace(string(b)); h != "" {
 			return h
 		}
@@ -85,13 +87,17 @@ func (c Collector) hostname() string {
 	return h
 }
 
-// ReadOSRelease parses an os-release file into a map.
-func ReadOSRelease(path string) (map[string]string, error) {
-	f, err := os.Open(path)
+func (c Collector) readOSRelease(p string) (map[string]string, error) {
+	f, err := c.fs().Open(p)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	return ParseOSRelease(f)
+}
+
+// ParseOSRelease parses an os-release file into a map.
+func ParseOSRelease(f io.Reader) (map[string]string, error) {
 	out := map[string]string{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {

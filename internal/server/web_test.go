@@ -1,0 +1,163 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stamp/hafleet/internal/report"
+	"github.com/stamp/hafleet/internal/server/store"
+	"github.com/stamp/hafleet/internal/server/store/memstore"
+)
+
+func portalEnv(t *testing.T) (*httptest.Server, *memstore.Store, time.Time) {
+	now := time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
+	st := memstore.New()
+	s := New(st, Config{AdminToken: adminToken}, nil, func() time.Time { return now })
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	return srv, st, now
+}
+
+func client(t *testing.T) *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar}
+}
+
+func get(t *testing.T, c *http.Client, u string) (int, string) {
+	t.Helper()
+	resp, err := c.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func seed(t *testing.T, st *memstore.Store, now time.Time) string {
+	ctx := context.Background()
+	site, _ := st.CreateSite(ctx, "familjen", now)
+	_ = st.CreateEnrollToken(ctx, site.ID, []byte("t"), now.Add(time.Hour), now)
+	h, err := st.Enroll(ctx, []byte("t"), store.Host{ID: "h_1", Hostname: "ha-familjen", Kind: "linux", Secret: []byte("s")}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	since := now.Add(-10 * 24 * time.Hour)
+	free := 40.0
+	rep := report.Report{
+		Schema: 1, Agent: report.Agent{Kind: "linux", Version: "0.2.0"}, CollectedAt: now,
+		Host: report.Host{Hostname: "ha-familjen", OS: "Ubuntu 24.04.3 LTS", OSID: "ubuntu", OSVersion: "24.04", Kernel: "6.8.0"},
+		Components: []report.Component{
+			{Type: report.ComponentOSPackageSet, Name: "apt", Pending: 5, PendingSecurity: 1, Details: []string{"openssl"}},
+			{Type: report.ComponentContainer, Name: "mosquitto", Image: "eclipse-mosquitto:2", Extra: map[string]string{"state": "running", "starts_on_boot": "false", "restart_policy": "no"}},
+		},
+		UpdatePolicy:   &report.UpdatePolicy{Installed: true, UnattendedUpgrades: true, TimersEnabled: true, AutoReboot: true, AutoRebootTime: "02:00"},
+		RebootRequired: &report.RebootRequired{Required: true, Since: &since},
+		Health:         report.Health{DiskFreePct: &free},
+	}
+	raw, _ := json.Marshal(rep)
+	if err := st.SaveReport(ctx, h.ID, "ha-familjen", "0.2.0", now.Add(-5*time.Minute), raw); err != nil {
+		t.Fatal(err)
+	}
+	return h.ID
+}
+
+func TestPortalLoginAndPages(t *testing.T) {
+	srv, st, now := portalEnv(t)
+	hostID := seed(t, st, now)
+	c := client(t)
+
+	// Not logged in: redirected to the login page.
+	code, body := get(t, c, srv.URL+"/")
+	if code != http.StatusOK || !strings.Contains(body, "Admin token") {
+		t.Fatalf("expected login page, got %d", code)
+	}
+
+	resp, err := c.PostForm(srv.URL+"/login", url.Values{"token": {adminToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	code, body = get(t, c, srv.URL+"/")
+	if code != http.StatusOK || !strings.Contains(body, "ha-familjen") || !strings.Contains(body, "1 security, 5 packages") {
+		t.Fatalf("overview: %d\n%s", code, body)
+	}
+
+	code, body = get(t, c, srv.URL+"/hosts/"+hostID)
+	for _, want := range []string{"Needs attention", "Containers will not come back after an automatic reboot", "openssl", "on at 02:00", "stays down", "Raw report"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("host page missing %q", want)
+		}
+	}
+	if code != http.StatusOK {
+		t.Fatalf("host page status %d", code)
+	}
+
+	if code, _ := get(t, c, srv.URL+"/hosts/h_missing"); code != http.StatusNotFound {
+		t.Fatalf("missing host: %d", code)
+	}
+	if code, body := get(t, c, srv.URL+"/static/style.css"); code != http.StatusOK || !strings.Contains(body, ".host") {
+		t.Fatalf("static: %d", code)
+	}
+
+	// Logging out clears the session.
+	resp, err = c.Post(srv.URL+"/logout", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if _, body := get(t, c, srv.URL+"/"); !strings.Contains(body, "Admin token") {
+		t.Fatal("still logged in after logout")
+	}
+}
+
+func TestPortalRejectsBadSessions(t *testing.T) {
+	srv, _, now := portalEnv(t)
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	for _, cookie := range []string{
+		"garbage",
+		"9999999999.forged",
+		New(memstore.New(), Config{AdminToken: "other-token"}, nil, func() time.Time { return now }).signSession(now.Add(time.Hour)),
+		New(memstore.New(), Config{AdminToken: adminToken}, nil, func() time.Time { return now }).signSession(now.Add(-time.Hour)), // expired
+	} {
+		req, _ := http.NewRequest("GET", srv.URL+"/", nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+			t.Errorf("cookie %q: status %d", cookie, resp.StatusCode)
+		}
+	}
+
+	resp, err := noRedirect.PostForm(srv.URL+"/login", url.Values{"token": {"wrong"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("Location") != "/login?e=1" || len(resp.Cookies()) != 0 {
+		t.Fatalf("wrong token: %d %v", resp.StatusCode, resp.Cookies())
+	}
+}
+
+func TestPortalEmpty(t *testing.T) {
+	srv, _, _ := portalEnv(t)
+	c := client(t)
+	resp, _ := c.PostForm(srv.URL+"/login", url.Values{"token": {adminToken}})
+	resp.Body.Close()
+	if _, body := get(t, c, srv.URL+"/"); !strings.Contains(body, "No hosts yet") {
+		t.Fatal("empty state missing")
+	}
+}

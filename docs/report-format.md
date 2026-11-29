@@ -25,8 +25,9 @@ complete example is in
 | --- | --- | --- |
 | `os` | `ubuntu`, `debian`, `haos` | `installed`, `latest` (HAOS) |
 | `kernel` | `linux` | `installed` |
-| `os-package-set` | `apt` | `pending`, `pending_security` |
-| `container` | container name | `image`, `digest`, `installed` |
+| `os-package-set` | `apt` | `pending`, `pending_security`, `details` (security package names), `extra.held`, `extra.phased`, `extra.lists_updated` |
+| `container-engine` | `docker`, `podman` | `installed`, `extra.rootless`, `extra.podman_restart_service`, `extra.quadlets` |
+| `container` | container name | `image`, `digest`, `installed`, `extra.state`, `extra.restart_policy`, `extra.starts_on_boot`, `extra.compose_project` |
 | `ha-core` | `core` | `installed`, `latest`, `update_available` |
 | `ha-supervisor` | `supervisor` | as above |
 | `ha-app` | app slug | as above, `extra.title`, `extra.state` |

@@ -1,0 +1,112 @@
+{{template "head" .Row.Host.Hostname}}
+{{$now := .Now}}{{$r := .Row.Report}}
+<p class="crumbs"><a href="/">Overview</a> / {{.Row.Host.SiteName}}</p>
+<h1>{{template "dot" (.Row.Status.Worst "")}}{{.Row.Host.Hostname}}</h1>
+<p class="muted">
+  {{.Row.Host.Kind}} agent {{.Row.Host.AgentVersion}} · last report {{since $now .Row.Host.LastSeen}}
+  {{with $r}}· {{.Host.OS}} · kernel {{.Host.Kernel}} · {{.Host.Arch}}{{end}}
+  {{if .Row.Host.Revoked}}· <strong>revoked</strong>{{end}}
+</p>
+
+{{with .Row.Status.Problems}}
+<section class="card">
+  <h2>Needs attention</h2>
+  <ul class="problems">
+  {{range .}}<li class="{{level .Level}}">{{template "dot" .Level}}<strong>{{.Title}}</strong>{{with .Detail}}<br><span class="muted">{{.}}</span>{{end}}</li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+{{with $r}}
+{{with $.Groups}}
+{{with index . "os-package-set"}}{{range .}}
+<section class="card">
+  <h2>Packages</h2>
+  <dl>
+    <dt>Pending</dt><dd>{{.Pending}}</dd>
+    <dt>Security</dt><dd>{{.PendingSecurity}}{{with .Details}} — {{join . ", "}}{{end}}</dd>
+    {{with extra . "held"}}<dt>Held</dt><dd>{{.}}</dd>{{end}}
+    {{with extra . "phased"}}<dt>Phased</dt><dd>{{.}}</dd>{{end}}
+    <dt>Lists updated</dt><dd>{{rfc3339 (extra . "lists_updated")}}</dd>
+    <dt>Installed</dt><dd>{{extra . "installed"}} packages</dd>
+  </dl>
+</section>
+{{end}}{{end}}
+{{end}}
+
+{{with .UpdatePolicy}}
+<section class="card">
+  <h2>Automatic updates</h2>
+  <dl>
+    <dt>unattended-upgrades</dt><dd>{{if .Installed}}installed{{else}}not installed{{end}}, {{if .UnattendedUpgrades}}enabled{{else}}disabled{{end}}</dd>
+    <dt>apt timers</dt><dd>{{if .TimersEnabled}}enabled{{else}}disabled{{end}}</dd>
+    <dt>Automatic reboot</dt><dd>{{if .AutoReboot}}on at {{.AutoRebootTime}}{{if .AutoRebootWithUsers}} (even with users logged in){{end}}{{else}}off{{end}}</dd>
+    <dt>Last run</dt><dd>{{ts .LastRun}} {{with .LastResult}}({{.}}){{end}}{{if .LastUpgraded}}, {{.LastUpgraded}} upgraded{{end}}</dd>
+    {{with .Origins}}<dt>Origins</dt><dd>{{join . ", "}}</dd>{{end}}
+  </dl>
+</section>
+{{end}}
+
+{{with .RebootRequired}}{{if .Required}}
+<section class="card">
+  <h2>Reboot required</h2>
+  <p>Since {{ts .Since}}{{with .Packages}} for {{join . ", "}}{{end}}</p>
+</section>
+{{end}}{{end}}
+
+{{with $.Groups}}
+{{if or (index . "ha-core") (index . "ha-supervisor") (index . "ha-app") (index . "os")}}
+<section class="card">
+  <h2>Versions</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Component</th><th>Installed</th><th>Latest</th></tr></thead>
+    <tbody>
+    {{range index . "os"}}<tr><td>OS ({{.Name}})</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
+    {{range index . "kernel"}}<tr><td>Kernel</td><td>{{.Installed}}</td><td></td></tr>{{end}}
+    {{range index . "container-engine"}}<tr><td>{{.Name}}</td><td>{{.Installed}}</td><td>{{with extra . "rootless"}}rootless{{end}}</td></tr>{{end}}
+    {{range index . "ha-core"}}<tr><td>Home Assistant Core</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
+    {{range index . "ha-supervisor"}}<tr><td>Supervisor</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
+    {{range index . "ha-app"}}<tr><td>{{or (extra . "title") .Name}}</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+
+{{with index . "container"}}
+<section class="card">
+  <h2>Containers</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Container</th><th>Version</th><th>State</th><th>After reboot</th></tr></thead>
+    <tbody>
+    {{range .}}<tr>
+      <td><strong>{{.Name}}</strong>{{with extra . "compose_project"}} <span class="muted small">({{.}})</span>{{end}}<span class="sub mono">{{.Image}}</span></td>
+      <td>{{.Installed}}</td>
+      <td>{{extra . "state"}}</td>
+      <td>{{if eq (extra . "starts_on_boot") "true"}}starts{{else}}<span class="warn-text">stays down</span>{{end}}<span class="sub">{{or (extra . "systemd_unit") (extra . "restart_policy") "no policy"}}</span></td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+{{end}}
+
+<section class="card">
+  <h2>Backups</h2>
+  {{with .Backups}}
+  <div class="scroll"><table>
+    <thead><tr><th>Name</th><th>Last success</th><th>Where</th></tr></thead>
+    <tbody>
+    {{range .}}<tr><td>{{or .Name .Type}}</td><td>{{ts .LastSuccess}}</td><td>{{or .Location "–"}}{{if .Offsite}} (offsite){{end}}</td></tr>{{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="muted">No backups reported.</p>{{end}}
+</section>
+
+<details class="card">
+  <summary>Raw report</summary>
+  <pre>{{$.Raw}}</pre>
+</details>
+{{else}}
+<section class="card"><p>No report received yet.</p></section>
+{{end}}
+{{template "foot" .Version}}

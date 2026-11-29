@@ -77,6 +77,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/hosts", s.admin(s.listHosts))
 	mux.HandleFunc("GET /api/v1/hosts/{id}/report", s.admin(s.hostReport))
 	mux.HandleFunc("POST /api/v1/hosts/{id}/revoke", s.admin(s.revokeHost))
+
+	// Portal.
+	s.webRoutes(mux)
 	return mux
 }
 

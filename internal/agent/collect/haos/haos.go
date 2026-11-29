@@ -173,8 +173,11 @@ func (c Collector) Collect(ctx context.Context, r *report.Report) error {
 	if try(c.get(ctx, "/backups", &backups)) {
 		if b := latestFull(backups.Backups); b != nil {
 			t := b.Date.UTC()
+			loc := locationOf(b)
 			r.Backups = append(r.Backups, report.Backup{
-				Type: "ha-backup", Name: b.Name, Location: locationOf(b), LastSuccess: &t,
+				Type: "ha-backup", Name: b.Name, Location: loc, LastSuccess: &t,
+				// Any location other than the local disk counts as offsite.
+				Offsite: strings.Trim(strings.ReplaceAll(loc, "local", ""), ",") != "",
 			})
 		} else {
 			r.Backups = append(r.Backups, report.Backup{Type: "ha-backup"})
