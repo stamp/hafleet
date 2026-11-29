@@ -172,5 +172,5 @@ func jitter(d time.Duration) time.Duration {
 		return d
 	}
 	spread := float64(d) * 0.1
-	return d + time.Duration((rand.Float64()*2-1)*spread)
+	return d + time.Duration((rand.Float64()*2-1)*spread) //nolint:gosec // jitter needs no cryptographic randomness
 }

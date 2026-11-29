@@ -54,7 +54,8 @@ func (s *State) Save(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(s, "", "  ")
+	// The state file holds the agent secret by design; it is written 0600.
+	b, err := json.MarshalIndent(s, "", "  ") //nolint:gosec // G117: intended
 	if err != nil {
 		return err
 	}
