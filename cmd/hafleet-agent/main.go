@@ -1,0 +1,151 @@
+// Command hafleet-agent collects host status and pushes it to a hafleet
+// server.
+//
+//	hafleet-agent -mode linux   # Linux host with Docker/Podman, in a container
+//	hafleet-agent -mode haos    # inside the Home Assistant app
+//
+// Configuration is read from the environment (linux) or from the app
+// options in /data/options.json (haos). See README.md.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/stamp/hafleet/internal/agent"
+	"github.com/stamp/hafleet/internal/agent/collect"
+	"github.com/stamp/hafleet/internal/agent/collect/haos"
+	"github.com/stamp/hafleet/internal/agent/collect/hostinfo"
+	"github.com/stamp/hafleet/internal/report"
+	"github.com/stamp/hafleet/internal/version"
+)
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// haosOptions mirrors the options in apps/haos/config.yaml.
+type haosOptions struct {
+	Server          string `json:"server"`
+	EnrollToken     string `json:"enroll_token"`
+	IntervalMinutes int    `json:"interval_minutes"`
+	LogLevel        string `json:"log_level"`
+}
+
+func main() {
+	mode := flag.String("mode", env("HAFLEET_MODE", report.KindLinux), "agent mode: linux or haos")
+	once := flag.Bool("once", false, "collect and send one report, then exit")
+	dump := flag.Bool("dump", false, "print the collected report as JSON and exit (no server needed)")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version.Version, version.Commit)
+		return
+	}
+	if err := run(*mode, *once, *dump); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func run(mode string, once, dump bool) error {
+	cfg := agent.Config{Kind: mode}
+	logLevel := env("HAFLEET_LOG_LEVEL", "info")
+
+	switch mode {
+	case report.KindLinux:
+		cfg.Server = os.Getenv("HAFLEET_SERVER")
+		cfg.EnrollToken = os.Getenv("HAFLEET_ENROLL_TOKEN")
+		cfg.StateDir = env("HAFLEET_STATE_DIR", "/var/lib/hafleet-agent")
+		if v := os.Getenv("HAFLEET_INTERVAL"); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return fmt.Errorf("HAFLEET_INTERVAL: %w", err)
+			}
+			cfg.Interval = d
+		}
+		cfg.Collectors = []collect.Collector{
+			hostinfo.Collector{Root: env("HAFLEET_HOST_ROOT", "/host"), ProcRoot: "/proc"},
+		}
+
+	case report.KindHAOS:
+		opts, err := readHAOSOptions(env("HAFLEET_OPTIONS_FILE", "/data/options.json"))
+		if err != nil {
+			return err
+		}
+		cfg.Server, cfg.EnrollToken = opts.Server, opts.EnrollToken
+		cfg.StateDir = env("HAFLEET_STATE_DIR", "/data")
+		if opts.IntervalMinutes > 0 {
+			cfg.Interval = time.Duration(opts.IntervalMinutes) * time.Minute
+		}
+		if opts.LogLevel != "" {
+			logLevel = opts.LogLevel
+		}
+		token := os.Getenv("SUPERVISOR_TOKEN")
+		if token == "" {
+			return errors.New("SUPERVISOR_TOKEN is not set; is hassio_api enabled for the app?")
+		}
+		cfg.Collectors = []collect.Collector{
+			haos.Collector{URL: env("HAFLEET_SUPERVISOR_URL", haos.DefaultURL), Token: token},
+		}
+
+	default:
+		return fmt.Errorf("unknown mode %q (want linux or haos)", mode)
+	}
+
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(logLevel)); err != nil {
+		return fmt.Errorf("log level: %w", err)
+	}
+	cfg.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+
+	if dump {
+		cfg.Server = "http://unused" // Collect does not contact the server
+	}
+	a, err := agent.New(cfg)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if dump {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(a.Collect(ctx))
+	}
+	cfg.Log.Info("hafleet-agent starting", "mode", mode, "version", version.Version, "server", cfg.Server)
+	if once {
+		_, err := a.RunOnce(ctx)
+		return err
+	}
+	if err := a.Run(ctx); !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
+}
+
+func readHAOSOptions(path string) (haosOptions, error) {
+	var o haosOptions
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return o, fmt.Errorf("read app options: %w", err)
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return o, fmt.Errorf("parse app options: %w", err)
+	}
+	return o, nil
+}

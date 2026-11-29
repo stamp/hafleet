@@ -1,0 +1,38 @@
+# Report format
+
+Agents send a full snapshot of the host on every interval to
+`POST /api/v1/report`. The Go types in
+[`internal/report`](../internal/report/report.go) are the reference; a
+complete example is in
+[`internal/report/testdata/linux.json`](../internal/report/testdata/linux.json).
+
+| Field | Description |
+| --- | --- |
+| `schema` | Schema version, currently `1` |
+| `agent` | `kind` (`linux` or `haos`) and agent `version` |
+| `host` | Hostname, OS, kernel, architecture, uptime |
+| `collected_at` | When the snapshot was taken (RFC 3339) |
+| `components[]` | Anything with a version: OS, kernel, apt package set, containers, HA Core, Supervisor, apps, update entities |
+| `update_policy` | unattended-upgrades state, including automatic reboot (Linux) |
+| `reboot_required` | Whether a reboot is pending, since when and for which packages |
+| `backups[]` | Backup sources with last success and whether they are offsite |
+| `health` | Free disk in percent and Supervisor issues |
+| `errors[]` | Collectors that failed; the rest of the report is still valid |
+
+## Component types
+
+| `type` | `name` | Notable fields |
+| --- | --- | --- |
+| `os` | `ubuntu`, `debian`, `haos` | `installed`, `latest` (HAOS) |
+| `kernel` | `linux` | `installed` |
+| `os-package-set` | `apt` | `pending`, `pending_security` |
+| `container` | container name | `image`, `digest`, `installed` |
+| `ha-core` | `core` | `installed`, `latest`, `update_available` |
+| `ha-supervisor` | `supervisor` | as above |
+| `ha-app` | app slug | as above, `extra.title`, `extra.state` |
+| `ha-update-entity` | entity id | as above |
+
+## Compatibility
+
+New optional fields can be added within a schema version. The server accepts
+reports from agents at least one minor version older than itself.

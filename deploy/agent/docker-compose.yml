@@ -1,0 +1,38 @@
+# hafleet agent for a Linux host with Docker.
+# Copy .env.example to .env, set HAFLEET_SERVER and ENROLL_TOKEN, then:
+#   docker compose up -d
+services:
+  # Only read access to the Docker API. Access to the raw socket is root on
+  # the host, even when mounted read-only, so the agent never gets it.
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      INFO: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [agent]
+
+  hafleet-agent:
+    image: ghcr.io/stamp/hafleet-agent:latest
+    restart: unless-stopped
+    environment:
+      HAFLEET_SERVER: ${HAFLEET_SERVER}
+      HAFLEET_ENROLL_TOKEN: ${ENROLL_TOKEN} # only used on first start
+      DOCKER_HOST: tcp://socket-proxy:2375
+      # Optional, for Home Assistant Container (milestone M3):
+      HAFLEET_HA_URL: ${HA_URL:-}
+      HAFLEET_HA_TOKEN: ${HA_TOKEN:-}
+    volumes:
+      - /:/host:ro
+      - agent-state:/var/lib/hafleet-agent # host id and secret
+    networks: [agent]
+
+networks:
+  agent: {}
+
+volumes:
+  agent-state: {}

@@ -1,0 +1,47 @@
+# hafleet server with Caddy (TLS) and Dependency-Track.
+# Copy .env.example to .env and fill it in, then: docker compose up -d
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    environment:
+      HAFLEET_DOMAIN: ${HAFLEET_DOMAIN}
+      DTRACK_DOMAIN: ${DTRACK_DOMAIN}
+
+  hafleet:
+    image: ghcr.io/stamp/hafleet-server:latest
+    restart: unless-stopped
+    environment:
+      HAFLEET_ADMIN_TOKEN: ${HAFLEET_ADMIN_TOKEN}
+      HAFLEET_DATABASE_PATH: /data/hafleet.db
+      HAFLEET_BACKUP_KEEP: "14"
+      # Used from milestone M4 (vulnerabilities):
+      HAFLEET_DTRACK_URL: http://dtrack-api:8080
+      HAFLEET_DTRACK_API_KEY: ${DTRACK_API_KEY}
+      HAFLEET_GITHUB_TOKEN: ${GITHUB_TOKEN}
+    volumes:
+      - hafleet-data:/data # SQLite database and daily backups in /data/backup
+
+  # Dependency-Track wants about 4 GB of RAM for the API server.
+  dtrack-api:
+    image: dependencytrack/apiserver:latest
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: {memory: 6g}
+    volumes: [dtrack-data:/data]
+
+  dtrack-ui:
+    image: dependencytrack/frontend:latest
+    restart: unless-stopped
+    environment:
+      API_BASE_URL: https://${DTRACK_DOMAIN}
+
+volumes:
+  caddy-data: {}
+  hafleet-data: {}
+  dtrack-data: {}

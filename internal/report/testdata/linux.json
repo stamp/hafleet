@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "agent": {"kind": "linux", "version": "0.1.0"},
+  "host": {"hostname": "ha-familjen", "os": "Ubuntu 24.04.3 LTS", "os_id": "ubuntu", "os_version": "24.04", "kernel": "6.8.0-88-generic", "arch": "amd64", "uptime_s": 864000},
+  "collected_at": "2026-11-29T21:00:00Z",
+  "components": [
+    {"type": "os-package-set", "name": "apt", "pending": 14, "pending_security": 3},
+    {"type": "container", "name": "homeassistant", "image": "ghcr.io/home-assistant/home-assistant:stable", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "installed": "2026.11.2"},
+    {"type": "ha-core", "name": "core", "installed": "2026.11.2", "latest": "2026.11.3", "update_available": true}
+  ],
+  "update_policy": {"installed": true, "unattended_upgrades": true, "timers_enabled": true, "auto_reboot": false, "last_run": "2026-11-29T06:12:00Z", "last_result": "ok"},
+  "reboot_required": {"required": true, "since": "2026-11-27T06:14:00Z", "packages": ["linux-image-6.8.0-90-generic"]},
+  "backups": [
+    {"type": "ha-backup", "last_success": "2026-11-29T03:00:00Z", "offsite": false},
+    {"type": "restic", "name": "volymer", "location": "b2:ha-familjen", "last_success": "2026-11-29T03:30:00Z", "offsite": true}
+  ],
+  "health": {"disk_free_pct": 41, "issues": []}
+}
