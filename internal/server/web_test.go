@@ -20,7 +20,8 @@ import (
 func portalEnv(t *testing.T) (*httptest.Server, *memstore.Store, time.Time) {
 	now := time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
 	st := memstore.New()
-	s := New(st, Config{AdminToken: adminToken}, nil, func() time.Time { return now })
+	// The test server is plain HTTP, where the cookie jar drops Secure cookies.
+	s := New(st, Config{AdminToken: adminToken, InsecureCookies: true}, nil, func() time.Time { return now })
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	return srv, st, now
@@ -149,6 +150,18 @@ func TestPortalRejectsBadSessions(t *testing.T) {
 	resp.Body.Close()
 	if resp.Header.Get("Location") != "/login?e=1" || len(resp.Cookies()) != 0 {
 		t.Fatalf("wrong token: %d %v", resp.StatusCode, resp.Cookies())
+	}
+}
+
+func TestSessionCookieIsSecureByDefault(t *testing.T) {
+	s := New(memstore.New(), Config{AdminToken: adminToken}, nil, nil)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"token": {adminToken}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	s.Handler().ServeHTTP(rec, req)
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode {
+		t.Fatalf("cookie = %+v", cookies)
 	}
 }
 

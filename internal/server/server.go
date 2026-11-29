@@ -35,6 +35,9 @@ const (
 type Config struct {
 	AdminToken string
 	Interval   time.Duration
+	// InsecureCookies drops the Secure flag from the portal session cookie,
+	// for running the portal over plain HTTP (local testing only).
+	InsecureCookies bool
 }
 
 // Server serves the agent and admin API.

@@ -50,6 +50,7 @@ The token is single use and valid for 24 hours (`-ttl` to change).
 | `HAFLEET_BACKUP_DIR` | `<db dir>/backup` | Daily `VACUUM INTO` backups; `off` disables |
 | `HAFLEET_BACKUP_KEEP` | `14` | Number of backups to keep |
 | `HAFLEET_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `HAFLEET_INSECURE_COOKIES` | `false` | Set `true` only to use the portal over plain HTTP for local testing |
 
 Never copy the database file itself while the server runs; use the files in
 the backup directory.
@@ -173,7 +174,7 @@ The report format is described in [docs/report-format.md](docs/report-format.md)
 ```sh
 go mod tidy        # first time: fetches modernc.org/sqlite and writes go.sum
 make test
-make run-server    # local server with the database in ./tmp
+make run-server    # local server on http://localhost:8080, database in ./tmp
 make dump          # what the agent collects on this machine
 ```
 
