@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Agent image for Linux hosts with Docker or Podman (mode linux).
-FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 ARG TARGETOS TARGETARCH VERSION=dev COMMIT=unknown
 WORKDIR /src
 COPY go.mod go.sum ./

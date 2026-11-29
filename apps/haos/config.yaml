@@ -9,7 +9,6 @@ arch:
 image: ghcr.io/stamp/hafleet-agent-haos-{arch}
 init: false
 startup: services
-boot: auto
 # Read access to apps, backups, Core, host and OS. Does not include app
 # security settings, wiping the data disk or the host's SSH keys.
 hassio_api: true
