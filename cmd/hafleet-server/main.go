@@ -1,0 +1,219 @@
+// Command hafleet-server is the central hafleet server.
+//
+// Usage:
+//
+//	hafleet-server [serve]                      run the server (default)
+//	hafleet-server site create NAME             create a site
+//	hafleet-server site list                    list sites
+//	hafleet-server token create -site ID [-ttl 24h]
+//	                                            create an enrollment token
+//	hafleet-server version
+//
+// Configuration is read from the environment, see README.md.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/stamp/hafleet/internal/server"
+	"github.com/stamp/hafleet/internal/server/store/sqlstore"
+	"github.com/stamp/hafleet/internal/version"
+)
+
+type config struct {
+	listen          string
+	dbPath          string
+	adminToken      string
+	interval        time.Duration
+	reportRetention time.Duration
+	backupDir       string
+	backupKeep      int
+	logLevel        slog.Level
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func loadConfig() (config, error) {
+	c := config{
+		listen:     env("HAFLEET_LISTEN", ":8080"),
+		dbPath:     env("HAFLEET_DATABASE_PATH", "/data/hafleet.db"),
+		adminToken: os.Getenv("HAFLEET_ADMIN_TOKEN"),
+	}
+	var err error
+	if c.interval, err = time.ParseDuration(env("HAFLEET_AGENT_INTERVAL", "15m")); err != nil {
+		return c, fmt.Errorf("HAFLEET_AGENT_INTERVAL: %w", err)
+	}
+	if c.reportRetention, err = time.ParseDuration(env("HAFLEET_REPORT_RETENTION", "720h")); err != nil {
+		return c, fmt.Errorf("HAFLEET_REPORT_RETENTION: %w", err)
+	}
+	c.backupDir = env("HAFLEET_BACKUP_DIR", filepath.Join(filepath.Dir(c.dbPath), "backup"))
+	if c.backupDir == "off" {
+		c.backupDir = ""
+	}
+	if c.backupKeep, err = strconv.Atoi(env("HAFLEET_BACKUP_KEEP", "14")); err != nil {
+		return c, fmt.Errorf("HAFLEET_BACKUP_KEEP: %w", err)
+	}
+	if err := c.logLevel.UnmarshalText([]byte(env("HAFLEET_LOG_LEVEL", "info"))); err != nil {
+		return c, fmt.Errorf("HAFLEET_LOG_LEVEL: %w", err)
+	}
+	return c, nil
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.logLevel}))
+
+	cmd := "serve"
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	switch cmd {
+	case "serve":
+		return serve(cfg, log)
+	case "site":
+		return siteCmd(cfg, args)
+	case "token":
+		return tokenCmd(cfg, args)
+	case "version":
+		fmt.Println(version.Version, version.Commit)
+		return nil
+	default:
+		return fmt.Errorf("unknown command %q", cmd)
+	}
+}
+
+func serve(cfg config, log *slog.Logger) error {
+	if cfg.adminToken == "" {
+		return errors.New("HAFLEET_ADMIN_TOKEN must be set")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	st, err := sqlstore.Open(ctx, cfg.dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	srv := server.New(st, server.Config{AdminToken: cfg.adminToken, Interval: cfg.interval}, log, nil)
+	httpSrv := &http.Server{
+		Addr:              cfg.listen,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	go server.RunMaintenance(ctx, st, server.MaintenanceConfig{
+		ReportRetention: cfg.reportRetention,
+		BackupDir:       cfg.backupDir,
+		BackupKeep:      cfg.backupKeep,
+	}, log)
+
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("hafleet-server listening", "addr", cfg.listen, "db", cfg.dbPath, "version", version.Version)
+		errc <- httpSrv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return httpSrv.Shutdown(shutdownCtx)
+}
+
+func openStore(cfg config) (*sqlstore.Store, error) {
+	return sqlstore.Open(context.Background(), cfg.dbPath)
+}
+
+func siteCmd(cfg config, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: site create NAME | site list")
+	}
+	st, err := openStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ctx := context.Background()
+	switch args[0] {
+	case "create":
+		if len(args) != 2 {
+			return errors.New("usage: site create NAME")
+		}
+		site, err := st.CreateSite(ctx, args[1], time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Printf("created site %d: %s\n", site.ID, site.Name)
+	case "list":
+		sites, err := st.ListSites(ctx)
+		if err != nil {
+			return err
+		}
+		for _, s := range sites {
+			fmt.Printf("%d\t%s\n", s.ID, s.Name)
+		}
+	default:
+		return fmt.Errorf("unknown site command %q", args[0])
+	}
+	return nil
+}
+
+func tokenCmd(cfg config, args []string) error {
+	if len(args) == 0 || args[0] != "create" {
+		return errors.New("usage: token create -site ID [-ttl 24h]")
+	}
+	fs := flag.NewFlagSet("token create", flag.ContinueOnError)
+	siteID := fs.Int64("site", 0, "site id")
+	ttl := fs.Duration("ttl", server.DefaultTokenTTL, "token lifetime")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *siteID == 0 {
+		return errors.New("-site is required")
+	}
+	st, err := openStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	token, expires, err := server.IssueEnrollToken(context.Background(), st, *siteID, *ttl, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s\n(expires %s, single use)\n", token, expires.Local().Format(time.RFC3339))
+	return nil
+}

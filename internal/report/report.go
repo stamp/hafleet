@@ -1,0 +1,146 @@
+// Package report defines the status report an agent sends to the server.
+// It is shared by the server and all agents, so changes here must stay
+// backwards compatible within a schema version.
+package report
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+// SchemaVersion is the current report schema version.
+const SchemaVersion = 1
+
+// Agent kinds.
+const (
+	KindHAOS  = "haos"
+	KindLinux = "linux"
+)
+
+// Component types.
+const (
+	ComponentOS             = "os"
+	ComponentKernel         = "kernel"
+	ComponentOSPackageSet   = "os-package-set"
+	ComponentContainer      = "container"
+	ComponentHACore         = "ha-core"
+	ComponentHASupervisor   = "ha-supervisor"
+	ComponentHAApp          = "ha-app"
+	ComponentHAUpdateEntity = "ha-update-entity"
+)
+
+// Report is a full snapshot of a host, sent on every interval.
+type Report struct {
+	Schema         int              `json:"schema"`
+	Agent          Agent            `json:"agent"`
+	Host           Host             `json:"host"`
+	CollectedAt    time.Time        `json:"collected_at"`
+	Components     []Component      `json:"components,omitempty"`
+	UpdatePolicy   *UpdatePolicy    `json:"update_policy,omitempty"`
+	RebootRequired *RebootRequired  `json:"reboot_required,omitempty"`
+	Backups        []Backup         `json:"backups,omitempty"`
+	Health         Health           `json:"health"`
+	Errors         []CollectorError `json:"errors,omitempty"`
+}
+
+// Agent identifies the agent that produced the report.
+type Agent struct {
+	Kind    string `json:"kind"`
+	Version string `json:"version"`
+}
+
+// Host describes the machine itself.
+type Host struct {
+	Hostname      string `json:"hostname"`
+	OS            string `json:"os,omitempty"`         // pretty name, e.g. "Ubuntu 24.04.3 LTS"
+	OSID          string `json:"os_id,omitempty"`      // e.g. "ubuntu", "haos"
+	OSVersion     string `json:"os_version,omitempty"` // e.g. "24.04"
+	Kernel        string `json:"kernel,omitempty"`
+	Arch          string `json:"arch,omitempty"`
+	UptimeSeconds int64  `json:"uptime_s,omitempty"`
+}
+
+// Component is anything with a version on the host.
+type Component struct {
+	Type            string            `json:"type"`
+	Name            string            `json:"name"`
+	Installed       string            `json:"installed,omitempty"`
+	Latest          string            `json:"latest,omitempty"`
+	UpdateAvailable bool              `json:"update_available,omitempty"`
+	Image           string            `json:"image,omitempty"`
+	Digest          string            `json:"digest,omitempty"`
+	Pending         int               `json:"pending,omitempty"`
+	PendingSecurity int               `json:"pending_security,omitempty"`
+	Extra           map[string]string `json:"extra,omitempty"`
+}
+
+// UpdatePolicy describes how a Linux host updates itself (unattended-upgrades).
+type UpdatePolicy struct {
+	Installed           bool       `json:"installed"`
+	UnattendedUpgrades  bool       `json:"unattended_upgrades"`
+	TimersEnabled       bool       `json:"timers_enabled"`
+	AutoReboot          bool       `json:"auto_reboot"`
+	AutoRebootTime      string     `json:"auto_reboot_time,omitempty"`
+	AutoRebootWithUsers bool       `json:"auto_reboot_with_users,omitempty"`
+	Origins             []string   `json:"origins,omitempty"`
+	LastRun             *time.Time `json:"last_run,omitempty"`
+	LastResult          string     `json:"last_result,omitempty"`
+	LastUpgraded        int        `json:"last_upgraded,omitempty"`
+}
+
+// RebootRequired mirrors /var/run/reboot-required.
+type RebootRequired struct {
+	Required bool       `json:"required"`
+	Since    *time.Time `json:"since,omitempty"`
+	Packages []string   `json:"packages,omitempty"`
+}
+
+// Backup is one backup source on the host.
+type Backup struct {
+	Type          string     `json:"type"` // ha-backup, restic, statusfile
+	Name          string     `json:"name,omitempty"`
+	Location      string     `json:"location,omitempty"`
+	Offsite       bool       `json:"offsite"`
+	LastSuccess   *time.Time `json:"last_success,omitempty"`
+	LastAttempt   *time.Time `json:"last_attempt,omitempty"`
+	LastAttemptOK *bool      `json:"last_attempt_ok,omitempty"`
+}
+
+// Health holds general host health signals.
+type Health struct {
+	DiskFreePct *float64 `json:"disk_free_pct,omitempty"`
+	Issues      []string `json:"issues,omitempty"`
+}
+
+// CollectorError records a collector that failed, so a partial report is
+// still useful and the failure is visible on the server.
+type CollectorError struct {
+	Collector string `json:"collector"`
+	Message   string `json:"message"`
+}
+
+// Validate checks the fields the server depends on.
+func (r *Report) Validate() error {
+	var errs []error
+	if r.Schema < 1 || r.Schema > SchemaVersion {
+		errs = append(errs, fmt.Errorf("unsupported schema %d", r.Schema))
+	}
+	switch r.Agent.Kind {
+	case KindHAOS, KindLinux:
+	default:
+		errs = append(errs, fmt.Errorf("unknown agent kind %q", r.Agent.Kind))
+	}
+	if r.Host.Hostname == "" {
+		errs = append(errs, errors.New("host.hostname is required"))
+	}
+	if r.CollectedAt.IsZero() {
+		errs = append(errs, errors.New("collected_at is required"))
+	}
+	for i, c := range r.Components {
+		if c.Type == "" || c.Name == "" {
+			errs = append(errs, fmt.Errorf("components[%d]: type and name are required", i))
+		}
+	}
+	return errors.Join(errs...)
+}

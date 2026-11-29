@@ -1,0 +1,105 @@
+name: release
+
+# main  -> images tagged "edge"
+# vX.Y.Z -> images tagged X.Y.Z, X.Y and latest, plus a GitHub release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag matches the HA app version
+        run: |
+          app=$(sed -nE 's/^version: "?([^"]+)"?$/\1/p' apps/haos/config.yaml)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$app" != "$tag" ]; then
+            echo "::error::apps/haos/config.yaml has version $app but the tag is $tag. Use scripts/release.sh."
+            exit 1
+          fi
+
+  images:
+    needs: check-version
+    if: always() && (needs.check-version.result == 'success' || needs.check-version.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # cosign keyless signing
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: hafleet-server
+            dockerfile: build/server.Dockerfile
+            platforms: linux/amd64,linux/arm64
+          - image: hafleet-agent
+            dockerfile: build/agent.Dockerfile
+            platforms: linux/amd64,linux/arm64
+          # HA apps use one image per architecture: image: ...-haos-{arch}
+          - image: hafleet-agent-haos-amd64
+            dockerfile: apps/haos/Dockerfile
+            platforms: linux/amd64
+            build_arch: amd64
+          - image: hafleet-agent-haos-aarch64
+            dockerfile: apps/haos/Dockerfile
+            platforms: linux/arm64
+            build_arch: aarch64
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          tags: |
+            type=edge,branch=main
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=${{ matrix.image }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platforms }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            COMMIT=${{ github.sha }}
+            BUILD_ARCH=${{ matrix.build_arch }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign image
+        run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+
+  github-release:
+    needs: images
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true

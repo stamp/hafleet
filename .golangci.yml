@@ -1,0 +1,33 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+  settings:
+    errcheck:
+      # Errors from closing/cleanup in defers and error paths carry no useful
+      # information here.
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - os.Remove
+        - (*database/sql.DB).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (*github.com/stamp/hafleet/internal/server/store/sqlstore.Store).Close
+    gosec:
+      excludes:
+        - G104 # unhandled errors: covered by errcheck and its exclusions
+        - G304 # file paths come from configuration
+    misspell:
+      ignore-rules:
+        - mosquitto # MQTT broker name
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, errcheck, bodyclose]

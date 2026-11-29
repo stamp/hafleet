@@ -1,0 +1,8 @@
+{$HAFLEET_DOMAIN} {
+	reverse_proxy hafleet:8080
+}
+
+{$DTRACK_DOMAIN} {
+	reverse_proxy /api/* dtrack-api:8080
+	reverse_proxy dtrack-ui:8080
+}

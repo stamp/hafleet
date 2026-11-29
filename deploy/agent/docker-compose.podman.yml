@@ -1,0 +1,36 @@
+# hafleet agent for a Linux host with Podman (rootful).
+# Enable the API socket first: systemctl enable --now podman.socket
+# For rootless Podman use /run/user/<uid>/podman/podman.sock instead, and
+# make sure lingering is enabled: loginctl enable-linger <user>
+#
+#   podman compose -f docker-compose.podman.yml up -d
+services:
+  socket-proxy:
+    image: docker.io/tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      INFO: 1
+      POST: 0
+    volumes:
+      - /run/podman/podman.sock:/var/run/docker.sock:ro
+    networks: [agent]
+
+  hafleet-agent:
+    image: ghcr.io/stamp/hafleet-agent:latest
+    restart: unless-stopped
+    environment:
+      HAFLEET_SERVER: ${HAFLEET_SERVER}
+      HAFLEET_ENROLL_TOKEN: ${ENROLL_TOKEN}
+      DOCKER_HOST: tcp://socket-proxy:2375
+    volumes:
+      - /:/host:ro
+      - agent-state:/var/lib/hafleet-agent
+    networks: [agent]
+
+networks:
+  agent: {}
+
+volumes:
+  agent-state: {}
