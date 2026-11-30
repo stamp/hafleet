@@ -8,10 +8,11 @@ A small agent on each host pushes a status report over HTTPS to a central
 server. The server never connects to the hosts, so it works across NAT,
 separate Tailscale tailnets and customer networks without any VPN.
 
-> **Status:** milestone M2. Agents report packages, automatic updates,
-> reboots, containers and backups; the server turns problems into alerts
-> and notifies by ntfy, e-mail, webhook or MQTT. HA Core details (M3) and
-> vulnerability scanning (M4) follow.
+> **Status:** milestone M3. Agents report packages, automatic updates,
+> reboots, containers, backups and Home Assistant itself (update entities,
+> backup schedule and locations, repairs); the server turns problems into
+> alerts and notifies by ntfy, e-mail, webhook or MQTT. Vulnerability
+> scanning (M4) follows.
 
 ## Components
 
@@ -137,6 +138,7 @@ With MQTT configured, every notification is published to
 | Reboot required | `/var/run/reboot-required` and `.pkgs` |
 | Containers | Docker or Podman API through the socket proxy: image, digest, version label, restart policy, whether it starts again after a reboot (Podman: Quadlet/systemd units and `podman-restart.service`) |
 | Backups | status files, see below |
+| Home Assistant (optional) | Core WebSocket API with a long-lived token: version, update entities, backup schedule and locations, repairs |
 | Host | hostname, OS release, kernel, uptime, free disk |
 
 The agent never runs apt or changes anything on the host.
@@ -185,6 +187,22 @@ Enable the API socket (`systemctl enable --now podman.socket`) and use
 2. Install **hafleet agent**.
 3. Set `server` and `enroll_token` in the app configuration and start it.
 
+### Home Assistant Container
+
+On a Linux host that runs Home Assistant in a container, give the agent a
+long-lived access token (Home Assistant → your profile → Security →
+Long-lived access tokens) and the URL it can reach Home Assistant on:
+
+```sh
+HA_URL=http://192.168.1.10:8123
+HA_TOKEN=eyJ...
+```
+
+The agent then reads the same Home Assistant data as on HAOS: version,
+update entities (ESPHome, HACS/Marketplace, integrations), backup status
+with the configured backup locations, and open repairs. With
+`network_mode: host` on Home Assistant, use the host's own IP address.
+
 ### Agent configuration (Linux)
 
 | Variable | Default | Description |
@@ -195,6 +213,8 @@ Enable the API socket (`systemctl enable --now podman.socket`) and use
 | `HAFLEET_HOST_ROOT` | `/host` | Host root file system mount |
 | `HAFLEET_INTERVAL` | from server | Override the report interval, e.g. `5m` |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker/Podman API, normally `tcp://socket-proxy:2375` |
+| `HAFLEET_HA_URL` | – | Home Assistant Container base URL, e.g. `http://192.168.1.10:8123` |
+| `HAFLEET_HA_TOKEN` | – | Long-lived access token for that Home Assistant |
 | `HAFLEET_BACKUP_STATUS_DIR` | `/var/lib/hafleet/backup.d` | Backup status files (host path) |
 | `HAFLEET_LOG_LEVEL` | `info` | Log level |
 
@@ -204,8 +224,9 @@ the server. `-once` sends one report and exits.
 ## What is collected
 
 Versions, package and image names, update availability, backup times and
-health status (free disk, Supervisor issues). No Home Assistant entity
-states beyond update entities, no logs and no configuration. Secrets the
+locations, and health status (free disk, Supervisor issues, open repairs).
+No Home Assistant entity states beyond update entities, no logs and no
+configuration. Secrets the
 agent uses locally (HA token, restic password) are never sent.
 
 ## Security

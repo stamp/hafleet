@@ -191,7 +191,11 @@ func evalUpdates(h *Host, r *report.Report, now time.Time, th Thresholds, ctx Co
 			}
 			if c.UpdateAvailable {
 				haUpdates++
-				haNames = append(haNames, c.Name+" "+c.Installed+" → "+c.Latest)
+				label := c.Name
+				if t := c.Extra["title"]; t != "" {
+					label = t
+				}
+				haNames = append(haNames, label+" "+c.Installed+" → "+c.Latest)
 			}
 		case report.ComponentContainer:
 			if remote, ok := ctx.RemoteDigests[c.Image]; ok && c.Digest != "" && remote != "" && remote != c.Digest && c.Extra["state"] == "running" {
@@ -331,7 +335,7 @@ func evalHealth(h *Host, r *report.Report, th Thresholds) {
 		}
 	}
 	for _, issue := range r.Health.Issues {
-		h.add(AreaHealth, "issue:"+issue, Warn, "Supervisor: "+issue, "")
+		h.add(AreaHealth, "issue:"+issue, Warn, "Home Assistant: "+issue, "")
 	}
 	for _, e := range r.Errors {
 		h.add(AreaHealth, "collector:"+e.Collector, Info, "Collector "+e.Collector+" failed", e.Message)

@@ -57,7 +57,7 @@
 {{end}}{{end}}
 
 {{with $.Groups}}
-{{if or (index . "ha-core") (index . "ha-supervisor") (index . "ha-app") (index . "os")}}
+{{if or (index . "ha-core") (index . "ha-supervisor") (index . "ha-app") (index . "ha-update-entity") (index . "os")}}
 <section class="card">
   <h2>Versions</h2>
   <div class="scroll"><table>
@@ -69,6 +69,7 @@
     {{range index . "ha-core"}}<tr><td>Home Assistant Core</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
     {{range index . "ha-supervisor"}}<tr><td>Supervisor</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
     {{range index . "ha-app"}}<tr><td>{{or (extra . "title") .Name}}</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
+    {{range index . "ha-update-entity"}}<tr><td>{{or (extra . "title") .Name}}<span class="sub mono">{{.Name}}</span></td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}{{with extra . "skipped"}} <span class="muted small">(skipped)</span>{{end}}</td></tr>{{end}}
     </tbody>
   </table></div>
 </section>
