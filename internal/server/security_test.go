@@ -76,20 +76,29 @@ func TestLoginRateLimit(t *testing.T) {
 }
 
 func TestLoginExplainsDroppedSecureCookie(t *testing.T) {
-	// Secure cookies over plain HTTP: the jar drops the cookie.
+	// After a successful login the browser lands on /?login. Arriving there
+	// without the cookie means the browser dropped it (Secure on plain HTTP).
+	// Cookie jars differ on loopback, so this checks the redirect directly.
 	s := New(memstore.New(), Config{AdminToken: adminToken}, nil, nil)
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
-	c := client(t)
-	resp, err := c.PostForm(srv.URL+"/login", url.Values{"token": {adminToken}})
+	resp, err := noRedirect.PostForm(srv.URL+"/login", url.Values{"token": {adminToken}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.Request.URL.RawQuery != "e=cookie" {
-		t.Fatalf("ended at %s", resp.Request.URL)
+	if resp.Header.Get("Location") != "/?login" {
+		t.Fatalf("login redirects to %q", resp.Header.Get("Location"))
 	}
-	_, page := get(t, c, resp.Request.URL.String())
+	resp, err = noRedirect.Get(srv.URL + "/?login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("Location") != "/login?e=cookie" {
+		t.Fatalf("without cookie: %q", resp.Header.Get("Location"))
+	}
+	_, page := get(t, client(t), srv.URL+"/login?e=cookie")
 	if !strings.Contains(page, "HAFLEET_INSECURE_COOKIES") {
 		t.Fatal("login page does not explain the dropped cookie")
 	}
