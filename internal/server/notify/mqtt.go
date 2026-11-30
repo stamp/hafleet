@@ -128,14 +128,21 @@ func (m *MQTT) publish(ctx context.Context, msgs []mqttMessage) error {
 	return w.Flush()
 }
 
+// maxField is the longest string MQTT can encode (16-bit length).
+const maxField = 0xFFFF
+
 func mqttString(s string) []byte {
-	return append([]byte{byte(len(s) >> 8), byte(len(s))}, s...)
+	if len(s) > maxField {
+		s = s[:maxField]
+	}
+	n := uint16(len(s)) //nolint:gosec // G115: bounded by maxField above
+	return append([]byte{byte(n >> 8), byte(n & 0xFF)}, s...)
 }
 
 func remainingLength(n int) []byte {
 	var out []byte
 	for {
-		b := byte(n % 128)
+		b := byte(n % 128) //nolint:gosec // G115: always < 128
 		n /= 128
 		if n > 0 {
 			b |= 0x80

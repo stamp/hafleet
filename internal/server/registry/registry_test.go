@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,13 +14,13 @@ import (
 func TestDigestWithBearerToken(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/token":
+		switch r.URL.Path {
+		case "/token":
 			if r.URL.Query().Get("scope") != "repository:home-assistant/home-assistant:pull" || r.URL.Query().Get("service") != "reg" {
 				t.Errorf("token query = %v", r.URL.Query())
 			}
 			w.Write([]byte(`{"token":"abc"}`))
-		case r.URL.Path == "/v2/home-assistant/home-assistant/manifests/stable":
+		case "/v2/home-assistant/home-assistant/manifests/stable":
 			if r.Header.Get("Authorization") != "Bearer abc" {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="`+srv.URL+`/token",service="reg",scope="repository:home-assistant/home-assistant:pull"`)
 				w.WriteHeader(http.StatusUnauthorized)
@@ -29,7 +30,7 @@ func TestDigestWithBearerToken(t *testing.T) {
 				t.Errorf("accept = %q", r.Header.Get("Accept"))
 			}
 			w.Header().Set("Docker-Content-Digest", "sha256:remote")
-		case r.URL.Path == "/v2/plain/app/manifests/1":
+		case "/v2/plain/app/manifests/1":
 			// No digest header on HEAD: the checker must hash the body.
 			if r.Method == http.MethodGet {
 				w.Write([]byte(`{"schemaVersion":2}`))
@@ -53,7 +54,7 @@ func TestDigestWithBearerToken(t *testing.T) {
 	if _, err := c.Digest(context.Background(), host+"/missing/app:1"); err == nil {
 		t.Fatal("missing tag accepted")
 	}
-	if _, err := c.Digest(context.Background(), "nginx@sha256:x"); err != ErrNoTag {
+	if _, err := c.Digest(context.Background(), "nginx@sha256:x"); !errors.Is(err, ErrNoTag) {
 		t.Fatalf("digest-only ref: %v", err)
 	}
 }

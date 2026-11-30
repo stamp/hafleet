@@ -270,7 +270,8 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, host store.Host,
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
-	go s.syncHostByID(host.ID)
+	// The sync outlives the request on purpose; it uses its own timeout.
+	go s.syncHostByID(host.ID) //nolint:gosec // G118: intentional background work
 }
 
 func (s *Server) agentConfig(w http.ResponseWriter, _ *http.Request, _ store.Host, _ []byte) {
