@@ -6,7 +6,7 @@
 #   podman compose -f docker-compose.podman.yml up -d
 services:
   socket-proxy:
-    image: docker.io/tecnativa/docker-socket-proxy:v0.4.2
+    image: docker.io/tecnativa/docker-socket-proxy:3.4
     restart: unless-stopped
     environment:
       CONTAINERS: 1

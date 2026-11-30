@@ -5,7 +5,7 @@ services:
   # Only read access to the Docker API. Access to the raw socket is root on
   # the host, even when mounted read-only, so the agent never gets it.
   socket-proxy:
-    image: tecnativa/docker-socket-proxy:v0.4.2
+    image: tecnativa/docker-socket-proxy:3.4
     restart: unless-stopped
     environment:
       CONTAINERS: 1
