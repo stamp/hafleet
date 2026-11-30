@@ -19,10 +19,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the distroless image has no zoneinfo
@@ -31,6 +33,10 @@ import (
 	"github.com/stamp/hafleet/internal/server/store/sqlstore"
 	"github.com/stamp/hafleet/internal/version"
 )
+
+// minAdminTokenLen keeps the admin token out of reach of guessing, since it
+// is the only credential for the portal and admin API.
+const minAdminTokenLen = 32
 
 type config struct {
 	listen          string
@@ -43,6 +49,8 @@ type config struct {
 	backupKeep      int
 	logLevel        slog.Level
 	insecureCookies bool
+	trustedProxies  []netip.Prefix
+	registries      []string
 }
 
 func env(key, def string) string {
@@ -74,7 +82,17 @@ func loadConfig() (config, error) {
 	if c.backupKeep, err = strconv.Atoi(env("HAFLEET_BACKUP_KEEP", "14")); err != nil {
 		return c, fmt.Errorf("HAFLEET_BACKUP_KEEP: %w", err)
 	}
-	c.insecureCookies = os.Getenv("HAFLEET_INSECURE_COOKIES") == "true"
+	if v := os.Getenv("HAFLEET_INSECURE_COOKIES"); v != "" {
+		if c.insecureCookies, err = strconv.ParseBool(v); err != nil {
+			return c, fmt.Errorf("HAFLEET_INSECURE_COOKIES: %w", err)
+		}
+	}
+	if c.trustedProxies, err = server.ParseTrustedProxies(os.Getenv("HAFLEET_TRUSTED_PROXIES")); err != nil {
+		return c, fmt.Errorf("HAFLEET_TRUSTED_PROXIES: %w", err)
+	}
+	for _, r := range strings.FieldsFunc(os.Getenv("HAFLEET_REGISTRIES"), func(r rune) bool { return r == ',' || r == ' ' }) {
+		c.registries = append(c.registries, strings.ToLower(r))
+	}
 	if err := c.logLevel.UnmarshalText([]byte(env("HAFLEET_LOG_LEVEL", "info"))); err != nil {
 		return c, fmt.Errorf("HAFLEET_LOG_LEVEL: %w", err)
 	}
@@ -115,8 +133,11 @@ func run(args []string) error {
 }
 
 func serve(cfg config, log *slog.Logger) error {
-	if cfg.adminToken == "" {
-		return errors.New("HAFLEET_ADMIN_TOKEN must be set")
+	if len(cfg.adminToken) < minAdminTokenLen {
+		return fmt.Errorf("HAFLEET_ADMIN_TOKEN must be at least %d characters; generate one with: openssl rand -base64 32", minAdminTokenLen)
+	}
+	if cfg.insecureCookies {
+		log.Warn("HAFLEET_INSECURE_COOKIES is on: the session cookie is also sent over plain HTTP")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -140,6 +161,7 @@ func serve(cfg config, log *slog.Logger) error {
 	}
 	srv := server.New(st, server.Config{
 		AdminToken: cfg.adminToken, Interval: cfg.interval, InsecureCookies: cfg.insecureCookies,
+		TrustedProxies: cfg.trustedProxies, Registries: cfg.registries,
 		Notifier: notifier, Alerts: alertCfg,
 		DisableRegistry: os.Getenv("HAFLEET_REGISTRY_CHECK") == "off",
 		DTrack:          dtrackFromEnv(),

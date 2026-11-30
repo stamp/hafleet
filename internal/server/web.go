@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stamp/hafleet/internal/auth"
 	"github.com/stamp/hafleet/internal/report"
 	"github.com/stamp/hafleet/internal/server/status"
 	"github.com/stamp/hafleet/internal/server/store"
@@ -32,7 +34,10 @@ var staticFS embed.FS
 
 const (
 	sessionCookie = "hafleet_session"
-	sessionTTL    = 30 * 24 * time.Hour
+	sessionTTL    = 7 * 24 * time.Hour
+	// kvSessionGen is bumped by "log out everywhere"; it is part of the
+	// session signing key, so every earlier cookie stops working.
+	kvSessionGen = "portal:session-gen"
 )
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
@@ -99,6 +104,7 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("POST /logout-all", s.session(s.sameOrigin(s.logoutAll)))
 	mux.HandleFunc("GET /{$}", s.session(s.overview))
 	mux.HandleFunc("GET /hosts/{id}", s.session(s.hostPage))
 	mux.HandleFunc("GET /alerts", s.session(s.alertsPage))
@@ -110,14 +116,18 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 
 // --- sessions --------------------------------------------------------------
 
-func (s *Server) sessionKey() []byte {
-	sum := sha256.Sum256([]byte("hafleet-session:" + s.cfg.AdminToken))
-	return sum[:]
+func (s *Server) sessionGen(ctx context.Context) string {
+	b, err := s.store.GetKV(ctx, kvSessionGen)
+	if err != nil {
+		return "0"
+	}
+	return string(b)
 }
 
-func (s *Server) signSession(exp time.Time) string {
+func (s *Server) signSession(exp time.Time, gen string) string {
+	key := sha256.Sum256([]byte("hafleet-session:" + gen + ":" + s.cfg.AdminToken))
 	e := strconv.FormatInt(exp.Unix(), 10)
-	m := hmac.New(sha256.New, s.sessionKey())
+	m := hmac.New(sha256.New, key[:])
 	m.Write([]byte("session:" + e))
 	return e + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
@@ -135,13 +145,19 @@ func (s *Server) validSession(r *http.Request) bool {
 	if err != nil || s.now().Unix() > exp {
 		return false
 	}
-	return hmac.Equal([]byte(c.Value), []byte(s.signSession(time.Unix(exp, 0))))
+	return hmac.Equal([]byte(c.Value), []byte(s.signSession(time.Unix(exp, 0), s.sessionGen(r.Context()))))
 }
 
 func (s *Server) session(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.validSession(r) {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			target := "/login"
+			if r.URL.Query().Has("login") {
+				// The login just set the cookie, but it did not come back:
+				// the browser dropped a Secure cookie on plain HTTP.
+				target = "/login?e=cookie"
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
 		next(w, r)
@@ -181,24 +197,38 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, "login.html", map[string]any{"Version": version.Version, "Error": r.URL.Query().Get("e") != ""})
+	e := r.URL.Query().Get("e")
+	s.render(w, "login.html", map[string]any{
+		"Version": version.Version,
+		"Error":   e == "1",
+		"Limited": e == "limit",
+		"Cookie":  e == "cookie",
+	})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxSmallBody)
+	ip := s.clientIP(r)
+	if s.logins.Blocked(ip) {
+		s.log.Warn("portal login blocked", "remote", ip)
+		http.Redirect(w, r, "/login?e=limit", http.StatusSeeOther)
+		return
+	}
 	token := r.PostFormValue("token")
 	if s.cfg.AdminToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.AdminToken)) != 1 {
-		s.log.Warn("portal login failed", "remote", r.RemoteAddr)
+		s.logins.Fail(ip)
+		s.log.Warn("portal login failed", "remote", ip)
 		time.Sleep(time.Second) // slow down guessing
 		http.Redirect(w, r, "/login?e=1", http.StatusSeeOther)
 		return
 	}
+	s.logins.Reset(ip)
 	exp := s.now().Add(sessionTTL)
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is on unless explicitly disabled for plain-HTTP testing
-		Name: sessionCookie, Value: s.signSession(exp), Path: "/", Expires: exp,
+		Name: sessionCookie, Value: s.signSession(exp, s.sessionGen(r.Context())), Path: "/", Expires: exp,
 		HttpOnly: true, Secure: !s.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, "/?login", http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -207,6 +237,21 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true, Secure: !s.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// logoutAll invalidates every session cookie, including this one.
+func (s *Server) logoutAll(w http.ResponseWriter, r *http.Request) {
+	gen, err := auth.RandomToken(16)
+	if err == nil {
+		err = s.store.SetKV(r.Context(), kvSessionGen, []byte(gen), s.now())
+	}
+	if err != nil {
+		s.log.Error("log out everywhere", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	s.log.Info("all portal sessions invalidated", "remote", s.clientIP(r))
+	s.logout(w, r)
 }
 
 // --- pages -----------------------------------------------------------------

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stamp/hafleet/internal/imageref"
+	"github.com/stamp/hafleet/internal/netguard"
 )
 
 // Accept lists manifest types; multi-arch indexes are what tags normally
@@ -30,6 +31,8 @@ var accept = strings.Join([]string{
 
 // Checker resolves tags to digests.
 type Checker struct {
+	// HTTP defaults to a client that only connects to public addresses,
+	// since image references come from agent reports.
 	HTTP *http.Client
 	// Scheme is "https" unless set (tests use the server's own client).
 	Scheme string
@@ -42,7 +45,7 @@ func (c Checker) client() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return &http.Client{Timeout: 20 * time.Second}
+	return netguard.Client(20 * time.Second)
 }
 
 func registryHost(r imageref.Ref) string {
@@ -167,6 +170,9 @@ func (c Checker) token(ctx context.Context, challenge string) (string, error) {
 		q.Set("scope", p["scope"])
 	}
 	realm := p["realm"]
+	if ru, err := url.Parse(realm); err != nil || ru.Scheme != "https" || ru.Host == "" {
+		return "", fmt.Errorf("registry token realm %q is not an https URL", realm)
+	}
 	sep := "?"
 	if strings.Contains(realm, "?") {
 		sep = "&"

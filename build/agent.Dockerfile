@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/stamp/hafleet/internal/version.Version=${VERSION} -X github.com/stamp/hafleet/internal/version.Commit=${COMMIT}" \
       -o /out/hafleet-agent ./cmd/hafleet-agent
 
-FROM anchore/syft:latest AS syft
+FROM anchore/syft:v1.57.2 AS syft
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata \

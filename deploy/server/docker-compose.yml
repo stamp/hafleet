@@ -2,7 +2,7 @@
 # Copy .env.example to .env and fill it in, then: docker compose up -d
 services:
   caddy:
-    image: caddy:2
+    image: caddy:2.11
     restart: unless-stopped
     ports: ["80:80", "443:443"]
     volumes:
@@ -20,6 +20,9 @@ services:
     environment:
       HAFLEET_ADMIN_TOKEN: ${HAFLEET_ADMIN_TOKEN}
       HAFLEET_PUBLIC_URL: https://${HAFLEET_DOMAIN}
+      # Only Caddy reaches this container, so X-Forwarded-For from the
+      # compose network is trusted (client addresses in logs, login limits).
+      HAFLEET_TRUSTED_PROXIES: private
       # Agent API only, for the internet-facing domain (see Caddyfile).
       HAFLEET_AGENT_LISTEN: ":8081"
       HAFLEET_DATABASE_PATH: /data/hafleet.db
@@ -43,9 +46,11 @@ services:
     volumes:
       - hafleet-data:/data # SQLite database and daily backups in /data/backup
 
-  # Dependency-Track wants about 4 GB of RAM for the API server.
+  # Dependency-Track wants about 4 GB of RAM for the API server. Pinned to
+  # 4.14.x: 5.x needs PostgreSQL and does not upgrade in place. Log in once
+  # right after the first start and change the default admin/admin password.
   dtrack-api:
-    image: dependencytrack/apiserver:latest
+    image: dependencytrack/apiserver:4.14.7
     restart: unless-stopped
     deploy:
       resources:
@@ -53,7 +58,7 @@ services:
     volumes: [dtrack-data:/data]
 
   dtrack-ui:
-    image: dependencytrack/frontend:latest
+    image: dependencytrack/frontend:4.14.7
     restart: unless-stopped
     environment:
       API_BASE_URL: https://${DTRACK_DOMAIN}

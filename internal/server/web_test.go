@@ -128,8 +128,8 @@ func TestPortalRejectsBadSessions(t *testing.T) {
 	for _, cookie := range []string{
 		"garbage",
 		"9999999999.forged",
-		New(memstore.New(), Config{AdminToken: "other-token"}, nil, func() time.Time { return now }).signSession(now.Add(time.Hour)),
-		New(memstore.New(), Config{AdminToken: adminToken}, nil, func() time.Time { return now }).signSession(now.Add(-time.Hour)), // expired
+		New(memstore.New(), Config{AdminToken: "other-token"}, nil, func() time.Time { return now }).signSession(now.Add(time.Hour), "0"),
+		New(memstore.New(), Config{AdminToken: adminToken}, nil, func() time.Time { return now }).signSession(now.Add(-time.Hour), "0"), // expired
 	} {
 		req, _ := http.NewRequest("GET", srv.URL+"/", nil)
 		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})

@@ -86,3 +86,4 @@ details.danger summary { list-style: none; cursor: pointer; display: inline-bloc
 details.danger summary::-webkit-details-marker { display: none; }
 details.danger[open] { border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .danger-btn { background: var(--crit); }
+form.inline { display: inline; }

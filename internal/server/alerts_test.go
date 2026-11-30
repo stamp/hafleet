@@ -257,6 +257,7 @@ func TestRefreshJobs(t *testing.T) {
 
 	f := newFleet(t)
 	f.s.cfg.HTTP = reg.Client()
+	f.s.cfg.Registries = []string{regURL}
 	f.s.cfg.ReleaseURL = reg.URL + "/stable.json"
 	rep := lowDisk(50)
 	rep.Components = []report.Component{

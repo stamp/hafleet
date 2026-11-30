@@ -76,3 +76,27 @@ func TestReleases(t *testing.T) {
 		t.Fatalf("releases = %+v %v", r, err)
 	}
 }
+
+func TestTokenRealmMustBeHTTPS(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="http://169.254.169.254/latest",service="x"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	c := Checker{HTTP: srv.Client()}
+	_, err := c.Digest(context.Background(), strings.TrimPrefix(srv.URL, "https://")+"/a/b:1")
+	if err == nil || !strings.Contains(err.Error(), "realm") {
+		t.Fatalf("err = %v, want realm rejection", err)
+	}
+}
+
+func TestDefaultClientRefusesInternalRegistry(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("internal registry was contacted")
+	}))
+	defer srv.Close()
+	_, err := Checker{}.Digest(context.Background(), strings.TrimPrefix(srv.URL, "https://")+"/a/b:1")
+	if err == nil {
+		t.Fatal("lookup against loopback registry succeeded")
+	}
+}
