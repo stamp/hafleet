@@ -307,15 +307,25 @@ func TestMQTTDiscovery(t *testing.T) {
 	if len(pubs) != 9 {
 		t.Fatalf("published %d messages: %+v", len(pubs), pubs)
 	}
+	// The overall Problem entity of earlier versions is removed.
+	if p, ok := byTopic["homeassistant/binary_sensor/hafleet_h_1/problem/config"]; !ok || p.payload != "" {
+		t.Fatalf("old problem entity not removed: %+v", p)
+	}
 	var cfg map[string]any
-	if err := json.Unmarshal([]byte(byTopic["homeassistant/binary_sensor/hafleet_h_1/problem/config"].payload), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(byTopic["homeassistant/binary_sensor/hafleet_h_1/backup/config"].payload), &cfg); err != nil {
 		t.Fatal(err)
 	}
 	dev, _ := cfg["device"].(map[string]any)
-	if cfg["unique_id"] != "hafleet_h_1_problem" || cfg["device_class"] != "problem" ||
+	if cfg["unique_id"] != "hafleet_h_1_backup" || cfg["device_class"] != "problem" ||
 		cfg["state_topic"] != "hafleet/hosts/h_1/state" || cfg["json_attributes_topic"] != "hafleet/hosts/h_1/state" ||
+		!strings.Contains(cfg["json_attributes_template"].(string), "selectattr('area', 'eq', 'backup')") ||
 		dev["name"] != "Familjen (homeassistant)" || dev["model"] != "Home Assistant OS" || dev["configuration_url"] != "https://hafleet.example/hosts/h_1" {
-		t.Fatalf("problem config = %v", cfg)
+		t.Fatalf("backup config = %v", cfg)
+	}
+	var status map[string]any
+	_ = json.Unmarshal([]byte(byTopic["homeassistant/sensor/hafleet_h_1/status/config"].payload), &status)
+	if status["json_attributes_topic"] != "hafleet/hosts/h_1/state" || status["json_attributes_template"] != nil {
+		t.Fatalf("status config = %v", status)
 	}
 	for _, obj := range []string{"sensor/hafleet_h_1/status", "sensor/hafleet_h_1/active_alerts", "sensor/hafleet_h_1/last_seen",
 		"binary_sensor/hafleet_h_1/online", "binary_sensor/hafleet_h_1/updates", "binary_sensor/hafleet_h_1/backup", "binary_sensor/hafleet_h_1/health"} {
@@ -341,8 +351,8 @@ func TestMQTTDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	pubs, _ = got2()
-	if len(pubs) != 9 {
-		t.Fatalf("revoke published %d", len(pubs))
+	if len(pubs) != 8 { // state and seven entities; the old problem config was already cleared
+		t.Fatalf("revoke published %d: %+v", len(pubs), pubs)
 	}
 	for _, p := range pubs {
 		if p.payload != "" || !p.retain {

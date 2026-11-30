@@ -18,7 +18,7 @@ import (
 // MQTT publishes events to <prefix>/event and a retained state per host to
 // <prefix>/hosts/<host id>/state, so Home Assistant (or anything else) can
 // subscribe. With Discovery it also publishes Home Assistant MQTT discovery
-// configs, so every host shows up as a device with problem entities. It is a
+// configs, so every host shows up as a device with one entity per area. It is a
 // minimal MQTT 3.1.1 client that only publishes with QoS 0 and opens a
 // connection per publish batch.
 type MQTT struct {
@@ -76,6 +76,12 @@ func (m *MQTT) PublishHostState(ctx context.Context, hostID string, s HostState)
 		}
 		msgs = append(msgs, mqttMessage{topic: m.stateTopic(hostID), payload: b, retain: true})
 	}
+	if m.Discovery {
+		// Entities from earlier versions are removed with empty configs.
+		for _, old := range []string{"binary_sensor/" + discoveryNode(hostID) + "/problem"} {
+			msgs = append(msgs, mqttMessage{topic: m.discoveryPrefix() + "/" + old + "/config", retain: true})
+		}
+	}
 	return m.publishRetained(ctx, msgs)
 }
 
@@ -116,11 +122,24 @@ func (m *MQTT) discoveryPrefix() string {
 	return strings.TrimSuffix(m.DiscoveryPrefix, "/")
 }
 
-// discovery returns the Home Assistant discovery configs for a host: an
-// overall problem sensor with every open alert as attributes, the status
-// level, the number of active alerts, last seen, and one sensor per area.
+func discoveryNode(hostID string) string { return "hafleet_" + discoverySafe(hostID) }
+
+// areaAttributes builds a json_attributes_template that gives an area's
+// entity the area's own alerts, plus site, host and portal link.
+func areaAttributes(area string) string {
+	return "{% set a = value_json.alerts | selectattr('area', 'eq', '" + area + "') | list %}" +
+		"{{ {'site': value_json.site, 'host': value_json.host, 'url': value_json.get('url', ''), " +
+		"'level': value_json.areas.get('" + area + "', 'ok'), " +
+		"'problem': (a | rejectattr('silenced') | map(attribute='title') | first) or '', " +
+		"'alerts': a} | tojson }}"
+}
+
+// discovery returns the Home Assistant discovery configs for a host: the
+// status level with every open alert as attributes, the number of active
+// alerts, last seen, and one sensor per area (online, updates, backup,
+// health) with that area's alerts as attributes.
 func (m *MQTT) discovery(hostID string, s HostState) []mqttMessage {
-	node := "hafleet_" + discoverySafe(hostID)
+	node := discoveryNode(hostID)
 	name := s.Site
 	if s.Host != "" {
 		name += " (" + s.Host + ")"
@@ -152,14 +171,10 @@ func (m *MQTT) discovery(hostID string, s HostState) []mqttMessage {
 		component, object string
 		cfg               map[string]any
 	}{
-		{"binary_sensor", "problem", map[string]any{
-			"name": "Problem", "device_class": "problem",
-			"value_template":        "{{ 'ON' if value_json.active_alerts > 0 else 'OFF' }}",
-			"json_attributes_topic": m.stateTopic(hostID),
-		}},
 		{"sensor", "status", map[string]any{
 			"name": "Status", "device_class": "enum", "options": []string{"ok", "info", "warn", "crit"},
 			"value_template": "{{ value_json.level }}", "icon": "mdi:list-status",
+			"json_attributes_topic": m.stateTopic(hostID),
 		}},
 		{"sensor", "active_alerts", map[string]any{
 			"name": "Active alerts", "state_class": "measurement",
@@ -171,11 +186,15 @@ func (m *MQTT) discovery(hostID string, s HostState) []mqttMessage {
 		}},
 		{"binary_sensor", "online", map[string]any{
 			"name": "Online", "device_class": "connectivity",
-			"value_template": "{{ 'OFF' if value_json.areas.get('online', 'ok') in ['warn', 'crit'] else 'ON' }}",
+			"value_template":        "{{ 'OFF' if value_json.areas.get('online', 'ok') in ['warn', 'crit'] else 'ON' }}",
+			"json_attributes_topic": m.stateTopic(hostID), "json_attributes_template": areaAttributes("online"),
 		}},
-		{"binary_sensor", "updates", map[string]any{"name": "Updates", "device_class": "problem", "value_template": area("updates")}},
-		{"binary_sensor", "backup", map[string]any{"name": "Backup", "device_class": "problem", "value_template": area("backup")}},
-		{"binary_sensor", "health", map[string]any{"name": "Health", "device_class": "problem", "value_template": area("health")}},
+		{"binary_sensor", "updates", map[string]any{"name": "Updates", "device_class": "problem", "value_template": area("updates"),
+			"json_attributes_topic": m.stateTopic(hostID), "json_attributes_template": areaAttributes("updates")}},
+		{"binary_sensor", "backup", map[string]any{"name": "Backup", "device_class": "problem", "value_template": area("backup"),
+			"json_attributes_topic": m.stateTopic(hostID), "json_attributes_template": areaAttributes("backup")}},
+		{"binary_sensor", "health", map[string]any{"name": "Health", "device_class": "problem", "value_template": area("health"),
+			"json_attributes_topic": m.stateTopic(hostID), "json_attributes_template": areaAttributes("health")}},
 	}
 	out := make([]mqttMessage, 0, len(entities))
 	for _, e := range entities {
