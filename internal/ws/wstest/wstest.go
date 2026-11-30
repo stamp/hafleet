@@ -54,12 +54,12 @@ func (s *ServerConn) WriteFrame(fin bool, op byte, payload []byte) error {
 	n := len(payload)
 	switch {
 	case n < 126:
-		hdr = append(hdr, byte(n))
+		hdr = append(hdr, byte(n)) //nolint:gosec // G115: n < 126
 	case n <= 0xFFFF:
-		hdr = append(hdr, 126, byte(n>>8), byte(n))
+		hdr = append(hdr, 126, byte(n>>8), byte(n)) //nolint:gosec // G115: n <= 0xFFFF
 	default:
 		var ext [8]byte
-		binary.BigEndian.PutUint64(ext[:], uint64(n))
+		binary.BigEndian.PutUint64(ext[:], uint64(n)) //nolint:gosec // G115: n >= 0
 		hdr = append(append(hdr, 127), ext[:]...)
 	}
 	_, err := s.c.Write(append(hdr, payload...))

@@ -112,6 +112,9 @@ func Dial(ctx context.Context, rawURL string, tlsConfig *tls.Config) (*Conn, err
 		conn.Close()
 		return nil, fmt.Errorf("websocket handshake: %w", err)
 	}
+	// A 101 response has no body (http.NoBody); closing it reads nothing
+	// from the connection.
+	resp.Body.Close()
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		conn.Close()
 		return nil, fmt.Errorf("websocket handshake: status %d", resp.StatusCode)

@@ -147,7 +147,7 @@ func TestBadToken(t *testing.T) {
 	srv := fakeHA(t, "tok", nil)
 	var r report.Report
 	err := (Collector{URL: wsURL(srv), Token: "wrong"}).Collect(context.Background(), &r)
-	if err == nil || !strings.Contains(err.Error(), "rejected the token") {
+	if err == nil || !strings.Contains(err.Error(), "token rejected") {
 		t.Fatalf("err = %v", err)
 	}
 }

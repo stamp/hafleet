@@ -95,9 +95,13 @@ func connect(ctx context.Context, url, token string) (*client, error) {
 		HAVersion string `json:"ha_version"`
 		Message   string `json:"message"`
 	}
-	if err := c.ReadJSON(&hello); err != nil || hello.Type != "auth_required" {
+	if err := c.ReadJSON(&hello); err != nil {
 		c.Close()
-		return nil, fmt.Errorf("unexpected greeting from Home Assistant: %v %q", err, hello.Type)
+		return nil, fmt.Errorf("read greeting from Home Assistant: %w", err)
+	}
+	if hello.Type != "auth_required" {
+		c.Close()
+		return nil, fmt.Errorf("unexpected greeting from Home Assistant: %q", hello.Type)
 	}
 	if err := c.WriteJSON(map[string]string{"type": "auth", "access_token": token}); err != nil {
 		c.Close()
@@ -109,7 +113,7 @@ func connect(ctx context.Context, url, token string) (*client, error) {
 	}
 	if hello.Type != "auth_ok" {
 		c.Close()
-		return nil, fmt.Errorf("Home Assistant rejected the token: %s", hello.Message)
+		return nil, fmt.Errorf("token rejected by Home Assistant: %s", hello.Message)
 	}
 	return &client{c: c}, nil
 }
