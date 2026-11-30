@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/stamp/hafleet/internal/server/alerts"
 	"github.com/stamp/hafleet/internal/server/dtrack"
 	"github.com/stamp/hafleet/internal/server/notify"
+	"github.com/stamp/hafleet/internal/version"
 )
 
 // notifiersFromEnv builds the notification channels that are configured.
@@ -39,7 +41,13 @@ func notifiersFromEnv() (notify.Notifier, []string, error) {
 		m = append(m, e)
 	}
 	if u := os.Getenv("HAFLEET_MQTT_URL"); u != "" {
-		m = append(m, &notify.MQTT{URL: u, Prefix: env("HAFLEET_MQTT_PREFIX", "hafleet")})
+		discovery, err := strconv.ParseBool(env("HAFLEET_MQTT_DISCOVERY", "true"))
+		if err != nil {
+			return nil, nil, fmt.Errorf("HAFLEET_MQTT_DISCOVERY: %w", err)
+		}
+		m = append(m, &notify.MQTT{URL: u, Prefix: env("HAFLEET_MQTT_PREFIX", "hafleet"),
+			Discovery: discovery, DiscoveryPrefix: env("HAFLEET_MQTT_DISCOVERY_PREFIX", "homeassistant"),
+			Version: version.Version})
 	}
 	names := make([]string, len(m))
 	for i, n := range m {

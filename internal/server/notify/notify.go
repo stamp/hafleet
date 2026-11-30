@@ -56,15 +56,37 @@ type StatePublisher interface {
 	PublishHostState(ctx context.Context, hostID string, state HostState) error
 }
 
-// HostState is the retained per-host summary.
+// HostState is the retained per-host summary. Level, Problem, Active and
+// Areas only count alerts that are not acknowledged or snoozed; Alerts lists
+// every open alert.
 type HostState struct {
-	Host       string    `json:"host"`
-	Site       string    `json:"site"`
-	Level      string    `json:"level"`
-	OpenAlerts int       `json:"open_alerts"`
-	Problem    string    `json:"problem"`
-	LastSeen   time.Time `json:"last_seen"`
-	URL        string    `json:"url,omitempty"`
+	HostID       string            `json:"host_id"`
+	Host         string            `json:"host"`
+	Site         string            `json:"site"`
+	Kind         string            `json:"kind"`
+	AgentVersion string            `json:"agent_version,omitempty"`
+	Level        string            `json:"level"`
+	Problem      string            `json:"problem"`
+	OpenAlerts   int               `json:"open_alerts"`
+	ActiveAlerts int               `json:"active_alerts"`
+	Areas        map[string]string `json:"areas"`
+	Alerts       []AlertState      `json:"alerts"`
+	LastSeen     *time.Time        `json:"last_seen,omitempty"`
+	URL          string            `json:"url,omitempty"`
+	// Revoked removes the host's retained state and discovery entities.
+	Revoked bool `json:"-"`
+}
+
+// AlertState is one open alert in a HostState.
+type AlertState struct {
+	ID       int64     `json:"id"`
+	Key      string    `json:"key"`
+	Area     string    `json:"area"`
+	Level    string    `json:"level"`
+	Title    string    `json:"title"`
+	Detail   string    `json:"detail,omitempty"`
+	OpenedAt time.Time `json:"opened_at"`
+	Silenced bool      `json:"silenced"`
 }
 
 // Multi sends to every channel and joins the errors.

@@ -143,8 +143,17 @@ func TestAckAndSnooze(t *testing.T) {
 	ctx := context.Background()
 	en.sync(diskWarn)
 	a := en.open()[0]
+	if st := en.rec.states[en.host.ID]; st.ActiveAlerts != 1 || st.Level != "warn" || st.Areas["health"] != "warn" ||
+		len(st.Alerts) != 1 || st.Alerts[0].Silenced {
+		t.Fatalf("state before ack = %+v", st)
+	}
 	if _, err := en.e.Ack(ctx, a.ID); err != nil {
 		t.Fatal(err)
+	}
+	en.sync(diskWarn)
+	if st := en.rec.states[en.host.ID]; st.ActiveAlerts != 0 || st.OpenAlerts != 1 || st.Level != "ok" ||
+		st.Areas["health"] != "ok" || !st.Alerts[0].Silenced {
+		t.Fatalf("state after ack = %+v", st)
 	}
 	// Escalation clears the acknowledgement and notifies.
 	en.sync(diskCrit)

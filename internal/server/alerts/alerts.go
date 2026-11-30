@@ -192,13 +192,40 @@ func (e *Engine) publishState(ctx context.Context, host store.HostSummary, open 
 	if !ok {
 		return
 	}
-	state := notify.HostState{Host: host.Hostname, Site: host.SiteName, Level: "ok", OpenAlerts: len(open),
-		LastSeen: host.LastSeen, URL: e.hostURL(host.ID)}
-	worst := -1
-	for _, a := range open {
+	now := e.now()
+	state := notify.HostState{HostID: host.ID, Host: host.Hostname, Site: host.SiteName, Kind: host.Kind,
+		AgentVersion: host.AgentVersion, Level: "ok", OpenAlerts: len(open), Areas: map[string]string{},
+		Alerts: []notify.AlertState{}, URL: e.hostURL(host.ID), Revoked: host.Revoked}
+	if !host.LastSeen.IsZero() {
+		t := host.LastSeen.UTC()
+		state.LastSeen = &t
+	}
+	for _, area := range []status.Area{status.AreaOnline, status.AreaUpdates, status.AreaBackup, status.AreaHealth} {
+		state.Areas[string(area)] = "ok"
+	}
+	sorted := append([]store.Alert(nil), open...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Level != sorted[j].Level {
+			return sorted[i].Level > sorted[j].Level
+		}
+		return sorted[i].OpenedAt.Before(sorted[j].OpenedAt)
+	})
+	worst, areaWorst := -1, map[string]int{}
+	for _, a := range sorted {
+		silenced := Silenced(a, now)
+		state.Alerts = append(state.Alerts, notify.AlertState{ID: a.ID, Key: a.Key, Area: a.Area,
+			Level: status.Level(a.Level).String(), Title: a.Title, Detail: a.Detail, OpenedAt: a.OpenedAt.UTC(), Silenced: silenced})
+		if silenced {
+			continue
+		}
+		state.ActiveAlerts++
 		if a.Level > worst {
 			worst = a.Level
 			state.Level, state.Problem = status.Level(a.Level).String(), a.Title
+		}
+		if w, seen := areaWorst[a.Area]; !seen || a.Level > w {
+			areaWorst[a.Area] = a.Level
+			state.Areas[a.Area] = status.Level(a.Level).String()
 		}
 	}
 	if err := p.PublishHostState(ctx, host.ID, state); err != nil {
