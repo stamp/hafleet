@@ -202,21 +202,27 @@ these entities:
 
 | Entity | Type | State |
 | --- | --- | --- |
-| Problem | binary sensor, problem | on while there are active alerts; all of the state above as attributes |
-| Status | sensor, enum | `ok`, `info`, `warn` or `crit` |
+| Status | sensor, enum | `ok`, `info`, `warn` or `crit`; all of the state above as attributes |
 | Active alerts | sensor | number of active alerts |
 | Last seen | sensor, timestamp | last report from the agent |
 | Online | binary sensor, connectivity | off when the host is overdue |
 | Updates, Backup, Health | binary sensor, problem | on when that area has an active alert |
 
+Online, Updates, Backup and Health carry their own area's alerts as
+attributes: `site`, `host`, `url`, `level`, `problem` (the worst active
+alert's title) and `alerts`.
+
 A revoked host's entities are removed. Set `HAFLEET_MQTT_DISCOVERY=false`
-to only publish the topics. An automation that notifies on new problems:
+to only publish the topics. An automation that notifies when an area gets
+a problem:
 
 ```yaml
 triggers:
   - trigger: state
     entity_id:
-      - binary_sensor.familjen_homeassistant_problem
+      - binary_sensor.familjen_homeassistant_backup
+      - binary_sensor.familjen_homeassistant_updates
+      - binary_sensor.familjen_homeassistant_health
     to: "on"
 actions:
   - action: notify.mobile_app_phone
