@@ -143,6 +143,17 @@ type backupInfo struct {
 	Next          *time.Time `json:"next_automatic_backup"`
 }
 
+type backupAgents struct {
+	Agents []struct {
+		AgentID string `json:"agent_id"`
+		Name    string `json:"name"`
+	} `json:"agents"`
+}
+
+type agentCopy struct {
+	Size uint64 `json:"size"`
+}
+
 type backupConfig struct {
 	Config struct {
 		CreateBackup struct {
@@ -295,6 +306,7 @@ func (c Collector) Collect(ctx context.Context, r *report.Report) error {
 			}
 		}
 		r.Backups = append(kept, b.backup)
+		r.BackupLocations = b.locations
 		if b.scheduleOff {
 			r.Health.Issues = append(r.Health.Issues, "automatic backups are turned off")
 		}
@@ -316,7 +328,57 @@ func (c Collector) Collect(ctx context.Context, r *report.Report) error {
 
 type backupResult struct {
 	backup      report.Backup
+	locations   []report.BackupLocation
 	scheduleOff bool
+}
+
+// locations sums up what each backup agent stores: count, total size and
+// the newest backup with its size.
+func locations(info backupInfo, names map[string]string) []report.BackupLocation {
+	byID := map[string]*report.BackupLocation{}
+	for _, bk := range info.Backups {
+		copies := map[string]agentCopy{}
+		for id, raw := range bk.Agents {
+			var c agentCopy
+			_ = json.Unmarshal(raw, &c)
+			copies[id] = c
+		}
+		for _, id := range bk.AgentIDs {
+			if _, ok := copies[id]; !ok {
+				copies[id] = agentCopy{}
+			}
+		}
+		for id, c := range copies {
+			l := byID[id]
+			if l == nil {
+				l = &report.BackupLocation{ID: id, Name: names[id], Offsite: !IsLocalAgent(id)}
+				if l.Name == "" {
+					l.Name = id
+				}
+				if IsLocalAgent(id) {
+					l.Name = "This host"
+				}
+				byID[id] = l
+			}
+			l.Count++
+			l.TotalBytes += c.Size
+			l.Automatic = l.Automatic || bk.Auto
+			if d := bk.Date.UTC(); l.Latest == nil || d.After(*l.Latest) {
+				l.Latest, l.LatestBytes = &d, c.Size
+			}
+		}
+	}
+	out := make([]report.BackupLocation, 0, len(byID))
+	for _, l := range byID {
+		out = append(out, *l)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Automatic != out[j].Automatic {
+			return out[i].Automatic
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
 }
 
 func (c Collector) backups(cl *client) (*backupResult, error) {
@@ -326,6 +388,13 @@ func (c Collector) backups(cl *client) (*backupResult, error) {
 	}
 	var conf backupConfig
 	confErr := cl.call("backup/config/info", &conf)
+	names := map[string]string{}
+	var ag backupAgents
+	if cl.call("backup/agents/info", &ag) == nil {
+		for _, a := range ag.Agents {
+			names[a.AgentID] = a.Name
+		}
+	}
 
 	res := &backupResult{backup: report.Backup{Type: "ha-backup", Name: "Home Assistant"}}
 	b := &res.backup
@@ -381,6 +450,14 @@ func (c Collector) backups(cl *client) (*backupResult, error) {
 	for _, a := range agents {
 		if !IsLocalAgent(a) {
 			b.Offsite = true
+		}
+	}
+	res.locations = locations(info, names)
+	// The newest backup's size (the same backup is the same size everywhere).
+	var newestAt time.Time
+	for _, l := range res.locations {
+		if l.Latest != nil && !l.Latest.Before(newestAt) && l.LatestBytes > 0 {
+			newestAt, b.SizeBytes = *l.Latest, l.LatestBytes
 		}
 	}
 	return res, nil

@@ -58,8 +58,7 @@ func newFleet(t *testing.T) *fleetEnv {
 
 func (f *fleetEnv) host(rep report.Report, seen time.Time) store.HostSummary {
 	ctx := context.Background()
-	site, _ := f.st.CreateSite(ctx, "Familjen", f.now)
-	_ = f.st.CreateEnrollToken(ctx, site.ID, []byte("t"), f.now.Add(time.Hour), f.now)
+	_ = f.st.CreateEnrollToken(ctx, []byte("t"), "Familjen", []string{"Familjen"}, f.now.Add(time.Hour), f.now)
 	h, _ := f.st.Enroll(ctx, []byte("t"), store.Host{ID: "h_1", Hostname: "ha-familjen", Kind: "linux", Secret: []byte("s")}, f.now)
 	raw, _ := json.Marshal(rep)
 	_ = f.st.SaveReport(ctx, h.ID, "ha-familjen", "0.3.0", seen, raw)
@@ -110,7 +109,7 @@ func TestSyncCreatesAlertsAndNotifies(t *testing.T) {
 	}
 
 	// Site thresholds: 3% free is fine if the site says so.
-	code, body := f.api("PUT", "/api/v1/sites/1/settings", `{"disk_crit_pct":1,"disk_warn_pct":2}`)
+	code, body := f.api("PUT", "/api/v1/tags/1/settings", `{"disk_crit_pct":1,"disk_warn_pct":2}`)
 	if code != http.StatusOK || !strings.Contains(body, `"disk_crit_pct":1`) {
 		t.Fatalf("put settings: %d %s", code, body)
 	}
@@ -122,14 +121,14 @@ func TestSyncCreatesAlertsAndNotifies(t *testing.T) {
 		t.Fatalf("resolved event missing: %+v", ev)
 	}
 
-	code, body = f.api("GET", "/api/v1/sites/1/settings", "")
+	code, body = f.api("GET", "/api/v1/tags/1/settings", "")
 	if code != http.StatusOK || !strings.Contains(body, `"overrides":{"disk_crit_pct":1`) || !strings.Contains(body, `"defaults"`) {
 		t.Fatalf("get settings: %d %s", code, body)
 	}
-	if code, _ := f.api("PUT", "/api/v1/sites/1/settings", `{"disk_crit_pct":"x"}`); code != http.StatusBadRequest {
+	if code, _ := f.api("PUT", "/api/v1/tags/1/settings", `{"disk_crit_pct":"x"}`); code != http.StatusBadRequest {
 		t.Fatalf("bad settings accepted: %d", code)
 	}
-	if code, _ := f.api("PUT", "/api/v1/sites/99/settings", `{}`); code != http.StatusNotFound {
+	if code, _ := f.api("PUT", "/api/v1/tags/99/settings", `{}`); code != http.StatusNotFound {
 		t.Fatalf("missing site: %d", code)
 	}
 }
@@ -175,12 +174,19 @@ func TestAlertAPIAndPortal(t *testing.T) {
 	c := client(t)
 	resp, _ := c.PostForm(f.srv.URL+"/login", url.Values{"token": {adminToken}})
 	resp.Body.Close()
-	_, page := get(t, c, f.srv.URL+"/alerts")
+	_, page := get(t, c, f.srv.URL+"/alerts?view=list")
 	if !strings.Contains(page, "Low disk space") || !strings.Contains(page, "snoozed until") {
 		t.Fatalf("alerts page:\n%s", page)
 	}
+	// The matrix leaves snoozed alerts out unless asked for them.
+	if _, page := get(t, c, f.srv.URL+"/alerts?acked=0"); strings.Contains(page, "cell a-warn") {
+		t.Fatal("snoozed alert in the matrix")
+	}
+	if _, page := get(t, c, f.srv.URL+"/alerts?acked=1"); !strings.Contains(page, "cell a-acked") || !strings.Contains(page, "Low disk space") {
+		t.Fatalf("acknowledged view:\n%s", page)
+	}
 	_, hostPage := get(t, c, f.srv.URL+"/hosts/h_1")
-	if !strings.Contains(hostPage, "Alert open since") || !strings.Contains(hostPage, "Unsilence") {
+	if !strings.Contains(hostPage, "1 acknowledged or snoozed") || !strings.Contains(hostPage, "Unsilence") {
 		t.Fatal("host page lacks alert actions")
 	}
 

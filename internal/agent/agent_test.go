@@ -45,8 +45,7 @@ func TestEndToEnd(t *testing.T) {
 	srv := httptest.NewServer(server.New(st, server.Config{AdminToken: "x", Interval: 5 * time.Minute}, nil, nil).Handler())
 	defer srv.Close()
 
-	site, _ := st.CreateSite(ctx, "familjen", time.Now())
-	token, _, err := server.IssueEnrollToken(ctx, st, site.ID, time.Hour, time.Now())
+	token, _, err := server.IssueEnrollToken(ctx, st, "Familjen", []string{"Familj"}, time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +167,7 @@ func TestHostSBOMDaily(t *testing.T) {
 	st := memstore.New()
 	srv := httptest.NewServer(server.New(st, server.Config{AdminToken: "x", DTrack: &dtrack.Client{URL: dt.URL, APIKey: "k"}}, nil, nil).Handler())
 	defer srv.Close()
-	site, _ := st.CreateSite(ctx, "s", time.Now())
-	token, _, _ := server.IssueEnrollToken(ctx, st, site.ID, time.Hour, time.Now())
+	token, _, _ := server.IssueEnrollToken(ctx, st, "s", nil, time.Hour, time.Now())
 
 	calls := 0
 	a, _ := New(Config{
@@ -197,8 +195,7 @@ func TestNoSBOMWhenServerDisabled(t *testing.T) {
 	st := memstore.New()
 	srv := httptest.NewServer(server.New(st, server.Config{AdminToken: "x"}, nil, nil).Handler())
 	defer srv.Close()
-	site, _ := st.CreateSite(ctx, "s", time.Now())
-	token, _, _ := server.IssueEnrollToken(ctx, st, site.ID, time.Hour, time.Now())
+	token, _, _ := server.IssueEnrollToken(ctx, st, "s", nil, time.Hour, time.Now())
 	called := false
 	a, _ := New(Config{Kind: report.KindLinux, Server: srv.URL, EnrollToken: token, StateDir: t.TempDir(),
 		Collectors: []collect.Collector{fakeCollector{name: "fake"}},
@@ -216,8 +213,7 @@ func TestAgentRotatesSecret(t *testing.T) {
 	st := memstore.New()
 	srv := httptest.NewServer(server.New(st, server.Config{AdminToken: "x"}, nil, nil).Handler())
 	defer srv.Close()
-	site, _ := st.CreateSite(ctx, "s", time.Now())
-	token, _, _ := server.IssueEnrollToken(ctx, st, site.ID, time.Hour, time.Now())
+	token, _, _ := server.IssueEnrollToken(ctx, st, "s", nil, time.Hour, time.Now())
 	dir := t.TempDir()
 	newAgent := func() *Agent {
 		a, _ := New(Config{Kind: report.KindLinux, Server: srv.URL, EnrollToken: token, StateDir: dir,

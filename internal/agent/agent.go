@@ -51,8 +51,15 @@ type Agent struct {
 
 // New validates cfg and returns an Agent.
 func New(cfg Config) (*Agent, error) {
+	if cfg.Server == "" && cfg.StateDir != "" {
+		// Enrolled from an onboarding link that is no longer configured:
+		// the server address was saved with the identity.
+		if st, err := LoadState(cfg.StateDir); err == nil && st != nil {
+			cfg.Server = st.Server
+		}
+	}
 	if cfg.Server == "" {
-		return nil, errors.New("server URL is required")
+		return nil, errors.New("server URL is required (set an enrollment link or the server address)")
 	}
 	if cfg.Kind != report.KindLinux && cfg.Kind != report.KindHAOS {
 		return nil, fmt.Errorf("unknown agent kind %q", cfg.Kind)

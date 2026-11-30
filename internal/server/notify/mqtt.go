@@ -128,7 +128,7 @@ func discoveryNode(hostID string) string { return "hafleet_" + discoverySafe(hos
 // entity the area's own alerts, plus site, host and portal link.
 func areaAttributes(area string) string {
 	return "{% set a = value_json.alerts | selectattr('area', 'eq', '" + area + "') | list %}" +
-		"{{ {'site': value_json.site, 'host': value_json.host, 'url': value_json.get('url', ''), " +
+		"{{ {'name': value_json.name, 'hostname': value_json.hostname, 'tags': value_json.tags, 'url': value_json.get('url', ''), " +
 		"'level': value_json.areas.get('" + area + "', 'ok'), " +
 		"'problem': (a | rejectattr('silenced') | map(attribute='title') | first) or '', " +
 		"'alerts': a} | tojson }}"
@@ -140,9 +140,9 @@ func areaAttributes(area string) string {
 // health) with that area's alerts as attributes.
 func (m *MQTT) discovery(hostID string, s HostState) []mqttMessage {
 	node := discoveryNode(hostID)
-	name := s.Site
-	if s.Host != "" {
-		name += " (" + s.Host + ")"
+	name := s.Name
+	if name == "" {
+		name = s.Hostname
 	}
 	model := "Linux host"
 	if s.Kind == "haos" {

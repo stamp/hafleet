@@ -1,9 +1,7 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -11,62 +9,6 @@ import (
 	"github.com/stamp/hafleet/internal/server/status"
 	"github.com/stamp/hafleet/internal/server/store"
 )
-
-type siteSettingsResponse struct {
-	Overrides json.RawMessage   `json:"overrides"`
-	Effective status.Thresholds `json:"effective"`
-	Defaults  status.Thresholds `json:"defaults"`
-}
-
-func (s *Server) getSiteSettings(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid site id")
-		return
-	}
-	b, err := s.store.SiteSettings(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "site not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if len(b) == 0 {
-		b = []byte("{}")
-	}
-	eff, _ := status.Merge(b)
-	writeJSON(w, http.StatusOK, siteSettingsResponse{Overrides: b, Effective: eff, Defaults: status.Defaults})
-}
-
-// putSiteSettings replaces a site's overrides. Fields left out use the
-// defaults; {} resets everything.
-func (s *Server) putSiteSettings(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r.PathValue("id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid site id")
-		return
-	}
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSmallBody))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "body too large")
-		return
-	}
-	eff, err := status.Merge(b)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := s.store.SetSiteSettings(r.Context(), id, b, s.now()); errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "site not found")
-		return
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, siteSettingsResponse{Overrides: b, Effective: eff, Defaults: status.Defaults})
-}
 
 func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	f := store.AlertFilter{HostID: r.URL.Query().Get("host"), OpenOnly: true, Limit: 500}

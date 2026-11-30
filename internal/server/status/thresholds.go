@@ -50,26 +50,31 @@ func ParseDuration(s string) (time.Duration, error) {
 	return d, nil
 }
 
-// Thresholds are the limits the checks use. Sites can override any of
+// Thresholds are the limits the checks use. Tags can override any of
 // them; unset fields keep the defaults.
 type Thresholds struct {
-	OfflineWarn      Duration `json:"offline_warn"`
-	OfflineCrit      Duration `json:"offline_crit"`
-	HABackupMaxAge   Duration `json:"ha_backup_max_age"`
-	BackupMaxAge     Duration `json:"backup_max_age"`
-	OffsiteMaxAge    Duration `json:"offsite_max_age"`
-	RebootWarnAfter  Duration `json:"reboot_warn_after"`
-	ListsMaxAge      Duration `json:"apt_lists_max_age"`
-	EOLWarnBefore    Duration `json:"eol_warn_before"`
-	DiskWarnPct      float64  `json:"disk_warn_pct"`
-	DiskCritPct      float64  `json:"disk_crit_pct"`
-	HABehindReleases int      `json:"ha_behind_releases"`
+	OfflineWarn     Duration `json:"offline_warn"`
+	OfflineCrit     Duration `json:"offline_crit"`
+	HABackupMaxAge  Duration `json:"ha_backup_max_age"`
+	BackupMaxAge    Duration `json:"backup_max_age"`
+	OffsiteMaxAge   Duration `json:"offsite_max_age"`
+	RebootWarnAfter Duration `json:"reboot_warn_after"`
+	ListsMaxAge     Duration `json:"apt_lists_max_age"`
+	EOLWarnBefore   Duration `json:"eol_warn_before"`
+	DiskWarnPct     float64  `json:"disk_warn_pct"` // agents that only report a percentage
+	DiskCritPct     float64  `json:"disk_crit_pct"`
+	// DiskWarnGB and DiskCritGB apply when the agent reports free bytes.
+	// DiskGaugeGB is where the portal's disk gauge starts to fill.
+	DiskWarnGB       float64 `json:"disk_warn_gb"`
+	DiskCritGB       float64 `json:"disk_crit_gb"`
+	DiskGaugeGB      float64 `json:"disk_gauge_gb"`
+	HABehindReleases int     `json:"ha_behind_releases"`
 	// SecurityNotifyAfter delays notifications about pending security
 	// updates, which unattended-upgrades usually installs within a day.
 	SecurityNotifyAfter Duration `json:"security_notify_after"`
 }
 
-// Defaults are used when a site sets nothing.
+// Defaults are used when no tag sets anything.
 var Defaults = Thresholds{
 	OfflineWarn:         Duration(45 * time.Minute),
 	OfflineCrit:         Duration(2 * time.Hour),
@@ -81,22 +86,40 @@ var Defaults = Thresholds{
 	EOLWarnBefore:       Duration(90 * 24 * time.Hour),
 	DiskWarnPct:         15,
 	DiskCritPct:         5,
+	DiskWarnGB:          8,
+	DiskCritGB:          2,
+	DiskGaugeGB:         16,
 	HABehindReleases:    2,
 	SecurityNotifyAfter: Duration(7 * 24 * time.Hour),
 }
 
-// Merge applies a site's JSON overrides on top of the defaults.
+// Merge applies a tag's JSON overrides on top of the defaults.
 func Merge(overrides []byte) (Thresholds, error) {
+	return MergeAll(overrides)
+}
+
+// MergeAll applies several tags' overrides on top of the defaults, in
+// order: a later one wins where two set the same field. A broken one is
+// skipped and reported.
+func MergeAll(overrides ...[]byte) (Thresholds, error) {
 	t := Defaults
-	if len(overrides) == 0 {
-		return t, nil
+	var firstErr error
+	for _, o := range overrides {
+		if len(o) == 0 {
+			continue
+		}
+		next := t
+		dec := json.NewDecoder(strings.NewReader(string(o)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&next); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("thresholds: %w", err)
+			}
+			continue
+		}
+		t = next
 	}
-	dec := json.NewDecoder(strings.NewReader(string(overrides)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&t); err != nil {
-		return Defaults, fmt.Errorf("site thresholds: %w", err)
-	}
-	return t, nil
+	return t, firstErr
 }
 
 func (d Duration) D() time.Duration { return time.Duration(d) }

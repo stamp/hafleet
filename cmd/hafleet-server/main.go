@@ -3,10 +3,8 @@
 // Usage:
 //
 //	hafleet-server [serve]                      run the server (default)
-//	hafleet-server site create NAME             create a site
-//	hafleet-server site list                    list sites
-//	hafleet-server token create -site ID [-ttl 24h]
-//	                                            create an enrollment token
+//	hafleet-server token create [-name NAME] [-tag TAG]... [-ttl 24h]
+//	                                            create an onboarding link
 //	hafleet-server version
 //
 // Configuration is read from the environment, see README.md.
@@ -29,6 +27,7 @@ import (
 	"time"
 	_ "time/tzdata" // the distroless image has no zoneinfo
 
+	"github.com/stamp/hafleet/internal/api"
 	"github.com/stamp/hafleet/internal/server"
 	"github.com/stamp/hafleet/internal/server/store/sqlstore"
 	"github.com/stamp/hafleet/internal/version"
@@ -49,6 +48,8 @@ type config struct {
 	backupKeep      int
 	logLevel        slog.Level
 	insecureCookies bool
+	agentURL        string
+	publicURL       string
 	trustedProxies  []netip.Prefix
 	registries      []string
 }
@@ -82,6 +83,8 @@ func loadConfig() (config, error) {
 	if c.backupKeep, err = strconv.Atoi(env("HAFLEET_BACKUP_KEEP", "14")); err != nil {
 		return c, fmt.Errorf("HAFLEET_BACKUP_KEEP: %w", err)
 	}
+	c.agentURL = strings.TrimRight(os.Getenv("HAFLEET_AGENT_URL"), "/")
+	c.publicURL = strings.TrimRight(os.Getenv("HAFLEET_PUBLIC_URL"), "/")
 	if v := os.Getenv("HAFLEET_INSECURE_COOKIES"); v != "" {
 		if c.insecureCookies, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("HAFLEET_INSECURE_COOKIES: %w", err)
@@ -120,8 +123,6 @@ func run(args []string) error {
 	switch cmd {
 	case "serve":
 		return serve(cfg, log)
-	case "site":
-		return siteCmd(cfg, args)
 	case "token":
 		return tokenCmd(cfg, args)
 	case "version":
@@ -162,7 +163,7 @@ func serve(cfg config, log *slog.Logger) error {
 	srv := server.New(st, server.Config{
 		AdminToken: cfg.adminToken, Interval: cfg.interval, InsecureCookies: cfg.insecureCookies,
 		TrustedProxies: cfg.trustedProxies, Registries: cfg.registries,
-		AgentURL: os.Getenv("HAFLEET_AGENT_URL"),
+		AgentURL: cfg.agentURL,
 		Notifier: notifier, Alerts: alertCfg,
 		DisableRegistry: os.Getenv("HAFLEET_REGISTRY_CHECK") == "off",
 		DTrack:          dtrackFromEnv(),
@@ -227,62 +228,43 @@ func openStore(cfg config) (*sqlstore.Store, error) {
 	return sqlstore.Open(context.Background(), cfg.dbPath)
 }
 
-func siteCmd(cfg config, args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: site create NAME | site list")
-	}
-	st, err := openStore(cfg)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	ctx := context.Background()
-	switch args[0] {
-	case "create":
-		if len(args) != 2 {
-			return errors.New("usage: site create NAME")
-		}
-		site, err := st.CreateSite(ctx, args[1], time.Now())
-		if err != nil {
-			return err
-		}
-		fmt.Printf("created site %d: %s\n", site.ID, site.Name)
-	case "list":
-		sites, err := st.ListSites(ctx)
-		if err != nil {
-			return err
-		}
-		for _, s := range sites {
-			fmt.Printf("%d\t%s\n", s.ID, s.Name)
-		}
-	default:
-		return fmt.Errorf("unknown site command %q", args[0])
-	}
-	return nil
-}
+// stringList collects a repeatable flag.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 func tokenCmd(cfg config, args []string) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: token create -site ID [-ttl 24h]")
+		return errors.New("usage: token create [-name NAME] [-tag TAG]... [-ttl 24h]")
 	}
 	fs := flag.NewFlagSet("token create", flag.ContinueOnError)
-	siteID := fs.Int64("site", 0, "site id")
+	name := fs.String("name", "", "name for the new host")
+	var tags stringList
+	fs.Var(&tags, "tag", "tag for the new host (repeatable)")
 	ttl := fs.Duration("ttl", server.DefaultTokenTTL, "token lifetime")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	if *siteID == 0 {
-		return errors.New("-site is required")
-	}
 	st, err := openStore(cfg)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	token, expires, err := server.IssueEnrollToken(context.Background(), st, *siteID, *ttl, time.Now())
+	token, expires, err := server.IssueEnrollToken(context.Background(), st, *name, tags, *ttl, time.Now())
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s\n(expires %s, single use)\n", token, expires.Local().Format(time.RFC3339))
+	base := cfg.agentURL
+	if base == "" {
+		base = cfg.publicURL
+	}
+	if base != "" {
+		fmt.Println(api.EnrollLink(base, token))
+	} else {
+		fmt.Println(token)
+		fmt.Println("(set HAFLEET_AGENT_URL or HAFLEET_PUBLIC_URL to get an onboarding link)")
+	}
+	fmt.Printf("expires %s, single use\n", expires.Local().Format(time.RFC3339))
 	return nil
 }

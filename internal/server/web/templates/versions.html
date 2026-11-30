@@ -1,0 +1,56 @@
+{{template "head" .}}
+<div class="page-head">
+  <div>
+    <h1>Versions</h1>
+    <p>What every host runs, against the latest release. Rows with hosts behind come first.</p>
+  </div>
+</div>
+
+<div class="row between">
+  <div class="row">
+    {{range .Groups}}<a class="pill{{if .On}} on{{end}}" href="{{.Href}}">{{.Title}}</a>{{end}}
+  </div>
+  <div class="row">
+    {{template "tagfilter" (dict "Tag" .Tag "Tags" .Tags "Keep" (dict "group" .Group "diff" (ternary .OnlyDiff "1" "0")))}}
+    <a class="switch{{if .OnlyDiff}} on{{end}}" href="{{.DiffHref}}" role="switch" aria-checked="{{.OnlyDiff}}"><i></i>Only differences</a>
+  </div>
+</div>
+
+<div class="legend">
+  <span>Installed version, with the parts that differ from the latest marked:</span>
+  <span class="ver"><span class="same">17.</span><b class="major">4</b> major</span>
+  <span class="ver"><span class="same">0.</span><b class="minor">3.0</b> minor</span>
+  <span class="ver"><span class="same">2.6.</span><b class="patch">1</b> patch</span>
+  <span><span class="sw ok"></span>latest</span>
+  <span><span class="sw none"></span>not installed</span>
+  <span>faded column: host not reporting</span>
+</div>
+
+{{if and .Hosts .Sections}}
+<section class="card flush scroll">
+  <table class="matrix">
+    <thead><tr>
+      <th>Software</th><th>Latest</th>
+      {{range .Hosts}}<th class="host{{if .Stale}} stale{{end}}"><a href="/hosts/{{.ID}}">{{.Name}}<span class="sub">{{.Sub}}</span><span class="small t-{{.Level}}">{{.Badge}}</span></a></th>{{end}}
+    </tr></thead>
+    <tbody>
+    {{range .Sections}}
+      <tr class="section"><td colspan="{{len $.Hosts | add 2}}">{{.Title}}</td></tr>
+      {{range .Rows}}
+      <tr>
+        <th scope="row">{{.Name}}<span class="sub">{{.Count}}</span></th>
+        <td class="mono">{{or .Latest "–"}}</td>
+        {{range .Cells}}<td{{if .Stale}} class="stale"{{end}}>{{if .Present}}<span class="cell {{.Class}}" title="{{.Title}}">{{if .Text}}{{.Text}}{{else}}{{template "ver" .Ver}}{{end}}</span>{{else}}<span class="cell none" title="{{.Title}}"></span>{{end}}</td>{{end}}
+      </tr>
+      {{end}}
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{else if .Hosts}}
+<section class="card"><p class="muted">{{if .OnlyDiff}}Everything is up to date{{else}}No software reported{{end}} on these hosts.</p></section>
+{{else}}
+<section class="card"><p class="muted">No hosts{{with .Tag}} tagged {{.}}{{end}}.</p></section>
+{{end}}
+<p class="sub">Group, tag and the differences switch are remembered in this browser. Linux OS packages are one row; containers appear by image.</p>
+{{template "foot" .Version}}

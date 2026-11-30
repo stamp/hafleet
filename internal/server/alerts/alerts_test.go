@@ -61,10 +61,9 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	ctx := context.Background()
 	en := &env{t: t, st: memstore.New(), rec: &recorder{}, now: time.Date(2026, 11, 30, 5, 0, 0, 0, time.UTC)}
-	site, _ := en.st.CreateSite(ctx, "Familjen", en.now)
-	_ = en.st.CreateEnrollToken(ctx, site.ID, []byte("t"), en.now.Add(time.Hour), en.now)
+	_ = en.st.CreateEnrollToken(ctx, []byte("t"), "Familjen", []string{"Familj"}, en.now.Add(time.Hour), en.now)
 	h, _ := en.st.Enroll(ctx, []byte("t"), store.Host{ID: "h_1", Hostname: "ha-familjen", Kind: "linux", Secret: []byte("s")}, en.now)
-	en.host = store.HostSummary{Host: h, SiteName: "Familjen"}
+	en.host = store.HostSummary{Host: h}
 	loc, _ := time.LoadLocation("Europe/Stockholm")
 	en.e = New(en.st, en.rec, Config{PublicURL: "https://hafleet.example/", Digest: "07:00", Location: loc}, nil, func() time.Time { return en.now })
 	return en
@@ -109,7 +108,7 @@ func TestLifecycle(t *testing.T) {
 	en.now = en.now.Add(time.Minute)
 	en.sync(diskCrit)
 	ev := en.rec.take()
-	if len(ev) != 1 || ev[0].Kind != notify.KindOpened || ev[0].Items[0].Title != diskCrit.Title || ev[0].Items[0].Site != "Familjen" {
+	if len(ev) != 1 || ev[0].Kind != notify.KindOpened || ev[0].Items[0].Title != diskCrit.Title || ev[0].Items[0].Host != "Familjen" {
 		t.Fatalf("escalation events = %+v", ev)
 	}
 	en.sync(diskCrit)
@@ -218,7 +217,7 @@ func TestRevokedHostClosesAlerts(t *testing.T) {
 func TestDigest(t *testing.T) {
 	en := newEnv(t)
 	ctx := context.Background()
-	th := func(int64) status.Thresholds { return status.Defaults }
+	th := func(store.Host) status.Thresholds { return status.Defaults }
 
 	en.sync(diskWarn, securityW, offlineCrit)
 	en.rec.take()

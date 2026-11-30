@@ -1,0 +1,23 @@
+{{template "head" .}}
+<a href="/" class="sub">← Fleet</a>
+<h1>Add a host</h1>
+{{template "steps" .Step}}
+<form method="post" action="/hosts/new" class="card">
+  <label class="field"><span>Name</span>
+    <input name="name" placeholder="e.g. Mormor" autofocus>
+    <span class="hint">What you call it. The hostname is picked up from the first report.</span>
+  </label>
+  <div class="field"><span>Tags</span>
+    <div class="row">
+      {{range .Tags}}<label class="tagpick"><input type="checkbox" name="tag" value="{{.}}"><span>{{.}}</span></label>{{end}}
+    </div>
+    <input name="new_tags" placeholder="New tags, comma separated">
+  </div>
+  <div class="row between">
+    <label class="row sub">Link valid for
+      <select name="ttl_hours">{{range .TTLs}}<option value="{{.Hours}}">{{.Label}}</option>{{end}}</select>
+    </label>
+    <button class="btn primary" type="submit">Create onboarding link</button>
+  </div>
+</form>
+{{template "foot" .Version}}

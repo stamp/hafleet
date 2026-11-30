@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +21,8 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("Alerts", func(t *testing.T) { testAlerts(t, newStore(t)) })
 	t.Run("SettingsAndKV", func(t *testing.T) { testSettingsKV(t, newStore(t)) })
 	t.Run("SecretRotation", func(t *testing.T) { testRotation(t, newStore(t)) })
-	t.Run("SitesAndTokens", func(t *testing.T) { testSitesTokens(t, newStore(t)) })
+	t.Run("TagsAndTokens", func(t *testing.T) { testTagsTokens(t, newStore(t)) })
+	t.Run("Events", func(t *testing.T) { testEvents(t, newStore(t)) })
 }
 
 var t0 = time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
@@ -28,12 +30,8 @@ var t0 = time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
 func enrolledHost(t *testing.T, s store.Store, id string) store.Host {
 	t.Helper()
 	ctx := context.Background()
-	site, err := s.CreateSite(ctx, "site-"+id, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	hash := []byte("hash-" + id)
-	if err := s.CreateEnrollToken(ctx, site.ID, hash, t0.Add(time.Hour), t0); err != nil {
+	if err := s.CreateEnrollToken(ctx, hash, "name-"+id, []string{"tag-" + id}, t0.Add(time.Hour), t0); err != nil {
 		t.Fatal(err)
 	}
 	h, err := s.Enroll(ctx, hash, store.Host{ID: id, Hostname: "h-" + id, Kind: "linux", Secret: []byte("secret")}, t0)
@@ -45,17 +43,10 @@ func enrolledHost(t *testing.T, s store.Store, id string) store.Host {
 
 func testEnroll(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	site, err := s.CreateSite(ctx, "familjen", t0)
-	if err != nil {
+	if err := s.CreateEnrollToken(ctx, []byte("good"), "Mormor", []string{"Familj", " Kund ", "Familj"}, t0.Add(time.Hour), t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateEnrollToken(ctx, 9999, []byte("x"), t0.Add(time.Hour), t0); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("token for missing site: %v", err)
-	}
-	if err := s.CreateEnrollToken(ctx, site.ID, []byte("good"), t0.Add(time.Hour), t0); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.CreateEnrollToken(ctx, site.ID, []byte("old"), t0.Add(time.Minute), t0); err != nil {
+	if err := s.CreateEnrollToken(ctx, []byte("old"), "", nil, t0.Add(time.Minute), t0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -71,31 +62,35 @@ func testEnroll(t *testing.T, s store.Store) {
 	if err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
-	if got.SiteID != site.ID {
-		t.Fatalf("site id = %d, want %d", got.SiteID, site.ID)
+	if got.Name != "Mormor" || strings.Join(got.Tags, ",") != "Familj,Kund" {
+		t.Fatalf("enrolled host = %+v", got)
 	}
 	host.ID = "h2"
 	if _, err := s.Enroll(ctx, []byte("good"), host, t0); !errors.Is(err, store.ErrTokenInvalid) {
 		t.Fatalf("reused token: %v", err)
+	}
+	tok, err := s.GetEnrollToken(ctx, []byte("good"))
+	if err != nil || tok.UsedAt == nil || tok.HostID != "h1" || tok.Name != "Mormor" {
+		t.Fatalf("used token = %+v %v", tok, err)
 	}
 
 	h, err := s.GetHost(ctx, "h1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(h.Secret) != "s" || h.Kind != "linux" || h.Revoked {
+	if string(h.Secret) != "s" || h.Kind != "linux" || h.Revoked || h.Name != "Mormor" || strings.Join(h.Tags, ",") != "Familj,Kund" {
 		t.Fatalf("stored host = %+v", h)
 	}
 	if _, err := s.GetHost(ctx, "h2"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("host from reused token exists: %v", err)
 	}
 	hosts, err := s.ListHosts(ctx)
-	if err != nil || len(hosts) != 1 || hosts[0].SiteName != "familjen" {
+	if err != nil || len(hosts) != 1 || hosts[0].Name != "Mormor" || len(hosts[0].Tags) != 2 {
 		t.Fatalf("list hosts = %+v, %v", hosts, err)
 	}
-	sites, err := s.ListSites(ctx)
-	if err != nil || len(sites) != 1 {
-		t.Fatalf("list sites = %+v, %v", sites, err)
+	tags, err := s.ListTags(ctx)
+	if err != nil || len(tags) != 2 || tags[0].Name != "Familj" {
+		t.Fatalf("list tags = %+v, %v", tags, err)
 	}
 }
 
@@ -214,24 +209,24 @@ func testAlerts(t *testing.T, s store.Store) {
 
 func testSettingsKV(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	site, _ := s.CreateSite(ctx, "familjen", t0)
-	if b, err := s.SiteSettings(ctx, site.ID); err != nil || len(b) != 0 {
+	tag, _ := s.CreateTag(ctx, "familjen", t0)
+	if b, err := s.TagSettings(ctx, tag.ID); err != nil || len(b) != 0 {
 		t.Fatalf("empty settings = %q %v", b, err)
 	}
-	if err := s.SetSiteSettings(ctx, site.ID, []byte(`{"disk_warn_pct":20}`), t0); err != nil {
+	if err := s.SetTagSettings(ctx, tag.ID, []byte(`{"disk_warn_pct":20}`), t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetSiteSettings(ctx, site.ID, []byte(`{"disk_warn_pct":25}`), t0); err != nil {
+	if err := s.SetTagSettings(ctx, tag.ID, []byte(`{"disk_warn_pct":25}`), t0); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := s.SiteSettings(ctx, site.ID); string(b) != `{"disk_warn_pct":25}` {
+	if b, _ := s.TagSettings(ctx, tag.ID); string(b) != `{"disk_warn_pct":25}` {
 		t.Fatalf("settings = %s", b)
 	}
-	if err := s.SetSiteSettings(ctx, 9999, nil, t0); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("settings for missing site: %v", err)
+	if err := s.SetTagSettings(ctx, 9999, nil, t0); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("settings for missing tag: %v", err)
 	}
-	if _, err := s.SiteSettings(ctx, 9999); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("get settings for missing site: %v", err)
+	if _, err := s.TagSettings(ctx, 9999); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("get settings for missing tag: %v", err)
 	}
 
 	if _, err := s.GetKV(ctx, "x"); !errors.Is(err, store.ErrNotFound) {
@@ -285,67 +280,105 @@ func testRotation(t *testing.T, s store.Store) {
 	}
 }
 
-func testSitesTokens(t *testing.T, st store.Store) {
+func testTagsTokens(t *testing.T, st store.Store) {
 	ctx := context.Background()
-	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	a, err := st.CreateSite(ctx, "a", now)
+	now := t0
+	a, err := st.CreateTag(ctx, "a", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := st.CreateSite(ctx, "b", now)
-	if _, err := st.CreateSite(ctx, "a", now); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("duplicate site: %v", err)
+	b, _ := st.CreateTag(ctx, "b", now)
+	if _, err := st.CreateTag(ctx, "a", now); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("duplicate tag: %v", err)
 	}
-	if err := st.RenameSite(ctx, a.ID, "b"); !errors.Is(err, store.ErrConflict) {
+	if err := st.RenameTag(ctx, a.ID, "b"); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("rename to taken name: %v", err)
 	}
-	if err := st.RenameSite(ctx, 999, "x"); !errors.Is(err, store.ErrNotFound) {
+	if err := st.RenameTag(ctx, 999, "x"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("rename missing: %v", err)
 	}
-	if err := st.RenameSite(ctx, a.ID, "Familjen"); err != nil {
+	if err := st.RenameTag(ctx, a.ID, "Familj"); err != nil {
 		t.Fatal(err)
 	}
-	sites, _ := st.ListSites(ctx)
-	names := map[int64]string{}
-	for _, s := range sites {
-		names[s.ID] = s.Name
+
+	h := enrolledHost(t, st, "x")
+	if err := st.SetHostName(ctx, h.ID, "Stugan"); err != nil {
+		t.Fatal(err)
 	}
-	if names[a.ID] != "Familjen" || names[b.ID] != "b" {
-		t.Fatalf("sites = %+v", sites)
+	if err := st.SetHostName(ctx, "nope", "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("name missing host: %v", err)
+	}
+	if err := st.SetHostTags(ctx, h.ID, []string{"Familj", "b", "new"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.GetHost(ctx, h.ID)
+	if got.Name != "Stugan" || strings.Join(got.Tags, ",") != "Familj,b,new" {
+		t.Fatalf("host = %+v", got)
+	}
+	if err := st.DeleteTag(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteTag(ctx, b.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("delete twice: %v", err)
+	}
+	got, _ = st.GetHost(ctx, h.ID)
+	if strings.Join(got.Tags, ",") != "Familj,new" {
+		t.Fatalf("tags after delete = %v", got.Tags)
 	}
 
-	for i, h := range [][]byte{[]byte("t1"), []byte("t2"), []byte("old"), []byte("used")} {
+	for i, hash := range [][]byte{[]byte("t1"), []byte("t2"), []byte("old")} {
 		exp := now.Add(time.Hour)
-		if string(h) == "old" {
+		if string(hash) == "old" {
 			exp = now.Add(-time.Minute)
 		}
-		if err := st.CreateEnrollToken(ctx, a.ID, h, exp, now.Add(time.Duration(i)*time.Second)); err != nil {
+		if err := st.CreateEnrollToken(ctx, hash, "n", []string{"Familj"}, exp, now.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.Enroll(ctx, []byte("used"), store.Host{ID: "h_x", Hostname: "x", Kind: "linux", Secret: []byte("s")}, now); err != nil {
-		t.Fatal(err)
-	}
-	toks, err := st.ListEnrollTokens(ctx, a.ID, now)
+	toks, err := st.ListEnrollTokens(ctx, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(toks) != 2 || toks[0].ID != hex.EncodeToString([]byte("t2")) || toks[1].ID != hex.EncodeToString([]byte("t1")) || !toks[0].ExpiresAt.Equal(now.Add(time.Hour)) {
+	// enrolledHost's token is used: only t1 and t2, newest first.
+	if len(toks) != 2 || toks[0].ID != hex.EncodeToString([]byte("t2")) || toks[1].ID != hex.EncodeToString([]byte("t1")) ||
+		!toks[0].ExpiresAt.Equal(now.Add(time.Hour)) || strings.Join(toks[0].Tags, ",") != "Familj" {
 		t.Fatalf("tokens = %+v", toks)
 	}
-	if other, _ := st.ListEnrollTokens(ctx, b.ID, now); len(other) != 0 {
-		t.Fatalf("site b tokens = %+v", other)
-	}
-	if err := st.DeleteEnrollToken(ctx, b.ID, []byte("t1")); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("delete via wrong site: %v", err)
-	}
-	if err := st.DeleteEnrollToken(ctx, a.ID, []byte("used")); !errors.Is(err, store.ErrNotFound) {
+	if err := st.DeleteEnrollToken(ctx, []byte("hash-x")); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("delete used token: %v", err)
 	}
-	if err := st.DeleteEnrollToken(ctx, a.ID, []byte("t1")); err != nil {
+	if err := st.DeleteEnrollToken(ctx, []byte("t1")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Enroll(ctx, []byte("t1"), store.Host{ID: "h_y", Hostname: "y", Kind: "linux", Secret: []byte("s")}, now); !errors.Is(err, store.ErrTokenInvalid) {
 		t.Fatalf("deleted token still enrolls: %v", err)
+	}
+	if _, err := st.GetEnrollToken(ctx, []byte("t1")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted token found: %v", err)
+	}
+}
+
+func testEvents(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	h := enrolledHost(t, st, "e")
+	ev := []store.Event{
+		{HostID: h.ID, At: t0, Kind: store.EventUpdate, Key: "core", Detail: `{"from":"1","to":"2"}`},
+		{HostID: h.ID, At: t0.Add(time.Hour), Kind: store.EventBackup, Key: "r2"},
+	}
+	if err := st.AddEvents(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddEvents(ctx, ev[:1]); err != nil { // repeat is ignored
+		t.Fatal(err)
+	}
+	got, err := st.ListEvents(ctx, h.ID, t0.Add(-time.Hour))
+	if err != nil || len(got) != 2 || got[0].Key != "core" || got[0].Detail != `{"from":"1","to":"2"}` || got[1].Detail != "{}" || !got[1].At.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("events = %+v %v", got, err)
+	}
+	if got, _ := st.ListEvents(ctx, h.ID, t0.Add(time.Minute)); len(got) != 1 {
+		t.Fatalf("events since = %+v", got)
+	}
+	if n, err := st.PruneEvents(ctx, t0.Add(time.Minute)); err != nil || n != 1 {
+		t.Fatalf("prune = %d %v", n, err)
 	}
 }

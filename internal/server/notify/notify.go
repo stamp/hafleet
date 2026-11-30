@@ -22,9 +22,10 @@ const (
 // Item is one alert in an event.
 type Item struct {
 	AlertID  int64     `json:"alert_id"`
-	Host     string    `json:"host"`
+	Host     string    `json:"host"` // display name
+	Hostname string    `json:"hostname"`
 	HostID   string    `json:"host_id"`
-	Site     string    `json:"site"`
+	Tags     []string  `json:"tags,omitempty"`
 	Key      string    `json:"key"`
 	Level    string    `json:"level"` // info, warn, crit
 	Title    string    `json:"title"`
@@ -61,8 +62,9 @@ type StatePublisher interface {
 // every open alert.
 type HostState struct {
 	HostID       string            `json:"host_id"`
-	Host         string            `json:"host"`
-	Site         string            `json:"site"`
+	Name         string            `json:"name"`
+	Hostname     string            `json:"hostname"`
+	Tags         []string          `json:"tags"`
 	Kind         string            `json:"kind"`
 	AgentVersion string            `json:"agent_version,omitempty"`
 	Level        string            `json:"level"`
@@ -131,9 +133,12 @@ func PlainText(e Event) (subject, body string) {
 	}
 	for _, it := range e.Items {
 		if len(e.Items) > 1 || e.Kind == KindDigest {
-			fmt.Fprintf(&b, "\n[%s] %s · %s: %s", strings.ToUpper(it.Level), it.Site, it.Host, it.Title)
+			fmt.Fprintf(&b, "\n[%s] %s: %s", strings.ToUpper(it.Level), it.Host, it.Title)
 		} else {
-			fmt.Fprintf(&b, "\n%s · %s", it.Site, it.Host)
+			fmt.Fprintf(&b, "\n%s", it.Host)
+			if it.Hostname != "" && it.Hostname != it.Host {
+				fmt.Fprintf(&b, " (%s)", it.Hostname)
+			}
 			if it.Detail != "" {
 				fmt.Fprintf(&b, "\n%s", it.Detail)
 			}

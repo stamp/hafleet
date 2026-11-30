@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,18 +136,22 @@ func (s *Server) Handler() http.Handler {
 	s.agentRoutes(mux)
 
 	// Admin API.
-	mux.HandleFunc("GET /api/v1/sites", s.admin(s.listSites))
-	mux.HandleFunc("POST /api/v1/sites", s.admin(s.createSite))
-	mux.HandleFunc("PATCH /api/v1/sites/{id}", s.admin(s.renameSite))
-	mux.HandleFunc("GET /api/v1/sites/{id}/enroll-tokens", s.admin(s.listTokens))
-	mux.HandleFunc("POST /api/v1/sites/{id}/enroll-tokens", s.admin(s.createToken))
-	mux.HandleFunc("DELETE /api/v1/sites/{id}/enroll-tokens/{tid}", s.admin(s.deleteToken))
+	mux.HandleFunc("GET /api/v1/tags", s.admin(s.listTags))
+	mux.HandleFunc("POST /api/v1/tags", s.admin(s.createTag))
+	mux.HandleFunc("PATCH /api/v1/tags/{id}", s.admin(s.renameTag))
+	mux.HandleFunc("DELETE /api/v1/tags/{id}", s.admin(s.deleteTag))
+	mux.HandleFunc("GET /api/v1/tags/{id}/settings", s.admin(s.getTagSettings))
+	mux.HandleFunc("PUT /api/v1/tags/{id}/settings", s.admin(s.putTagSettings))
+	mux.HandleFunc("GET /api/v1/enroll-tokens", s.admin(s.listTokens))
+	mux.HandleFunc("POST /api/v1/enroll-tokens", s.admin(s.createToken))
+	mux.HandleFunc("GET /api/v1/enroll-tokens/{tid}", s.admin(s.getToken))
+	mux.HandleFunc("DELETE /api/v1/enroll-tokens/{tid}", s.admin(s.deleteToken))
 	mux.HandleFunc("GET /api/v1/hosts", s.admin(s.listHosts))
+	mux.HandleFunc("PATCH /api/v1/hosts/{id}", s.admin(s.updateHost))
+	mux.HandleFunc("GET /api/v1/hosts/{id}/events", s.admin(s.hostEvents))
 	mux.HandleFunc("GET /api/v1/hosts/{id}/report", s.admin(s.hostReport))
 	mux.HandleFunc("POST /api/v1/hosts/{id}/revoke", s.admin(s.revokeHost))
 	mux.HandleFunc("POST /api/v1/hosts/{id}/rotate", s.admin(s.requestRotation))
-	mux.HandleFunc("GET /api/v1/sites/{id}/settings", s.admin(s.getSiteSettings))
-	mux.HandleFunc("PUT /api/v1/sites/{id}/settings", s.admin(s.putSiteSettings))
 	mux.HandleFunc("GET /api/v1/alerts", s.admin(s.listAlerts))
 	mux.HandleFunc("POST /api/v1/alerts/{id}/{action}", s.admin(s.alertAction))
 	mux.HandleFunc("POST /api/v1/notify/test", s.admin(s.notifyTest))
@@ -174,11 +177,12 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+api.PathAgentConfig, s.agentAuth(0, nil, s.agentConfig))
 	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxSBOMBytes, s.sbomSem, s.sbom))
 	mux.HandleFunc("POST "+api.PathRotate, s.agentAuth(maxSmallBody, nil, s.rotate))
+	mux.HandleFunc("GET "+api.PathEnrollLink+"{token}/compose.yml", s.enrollCompose)
 }
 
 // IssueEnrollToken creates a one-time enrollment token for a site and
 // returns it in plain text. Only its hash is stored.
-func IssueEnrollToken(ctx context.Context, st store.Store, siteID int64, ttl time.Duration, now time.Time) (string, time.Time, error) {
+func IssueEnrollToken(ctx context.Context, st store.Store, name string, tags []string, ttl time.Duration, now time.Time) (string, time.Time, error) {
 	if ttl <= 0 {
 		ttl = DefaultTokenTTL
 	}
@@ -187,7 +191,7 @@ func IssueEnrollToken(ctx context.Context, st store.Store, siteID int64, ttl tim
 		return "", time.Time{}, err
 	}
 	expires := now.Add(ttl).UTC()
-	if err := st.CreateEnrollToken(ctx, siteID, auth.HashToken(token), expires, now); err != nil {
+	if err := st.CreateEnrollToken(ctx, auth.HashToken(token), strings.TrimSpace(name), tags, expires, now); err != nil {
 		return "", time.Time{}, err
 	}
 	return token, expires, nil
@@ -360,7 +364,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	s.log.Info("host enrolled", "host", host.ID, "hostname", host.Hostname, "site", host.SiteID, "kind", host.Kind)
+	s.log.Info("host enrolled", "host", host.ID, "name", host.Name, "hostname", host.Hostname, "tags", host.Tags, "kind", host.Kind)
 	writeJSON(w, http.StatusCreated, api.EnrollResponse{HostID: host.ID, Secret: secretStr})
 }
 
@@ -378,11 +382,19 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, host store.Host,
 		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent kind %q does not match enrolled kind %q", rep.Agent.Kind, host.Kind))
 		return
 	}
+	var prev *report.Report
+	if raw, _, err := s.store.LatestReport(r.Context(), host.ID); err == nil {
+		var p report.Report
+		if json.Unmarshal(raw, &p) == nil {
+			prev = &p
+		}
+	}
 	if err := s.store.SaveReport(r.Context(), host.ID, rep.Host.Hostname, rep.Agent.Version, s.now(), body); err != nil {
 		s.log.Error("save report", "host", host.ID, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	s.recordEvents(r.Context(), host.ID, prev, &rep)
 	w.WriteHeader(http.StatusAccepted)
 	// The sync outlives the request on purpose; it uses its own timeout.
 	go s.syncHostByID(host.ID) //nolint:gosec // G118: intentional background work
@@ -425,61 +437,6 @@ func (s *Server) requestRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
-	sites, err := s.store.ListSites(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if sites == nil {
-		sites = []store.Site{}
-	}
-	writeJSON(w, http.StatusOK, sites)
-}
-
-func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
-	var req api.CreateSiteRequest
-	if !readJSON(w, r, maxSmallBody, &req) {
-		return
-	}
-	if strings.TrimSpace(req.Name) == "" {
-		writeError(w, http.StatusBadRequest, "name is required")
-		return
-	}
-	site, err := s.store.CreateSite(r.Context(), strings.TrimSpace(req.Name), s.now())
-	if errors.Is(err, store.ErrConflict) {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusCreated, site)
-}
-
-func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
-	siteID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid site id")
-		return
-	}
-	var req api.CreateTokenRequest
-	if r.ContentLength != 0 && !readJSON(w, r, maxSmallBody, &req) {
-		return
-	}
-	token, expires, err := IssueEnrollToken(r.Context(), s.store, siteID, time.Duration(req.TTLHours)*time.Hour, s.now())
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "site not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusCreated, api.CreateTokenResponse{Token: token, ExpiresAt: expires})
 }
 
 func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {

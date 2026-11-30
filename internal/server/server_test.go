@@ -84,17 +84,15 @@ func mustStatus(t *testing.T, resp *http.Response, body []byte, want int) {
 
 func (e *env) enroll(kind string) (string, []byte) {
 	e.t.Helper()
-	resp, body := e.admin("POST", "/api/v1/sites", api.CreateSiteRequest{Name: "familjen-" + kind})
-	mustStatus(e.t, resp, body, http.StatusCreated)
-	var site store.Site
-	_ = json.Unmarshal(body, &site)
-
-	resp, body = e.admin("POST", "/api/v1/sites/"+itoa(site.ID)+"/enroll-tokens", nil)
+	resp, body := e.admin("POST", "/api/v1/enroll-tokens", api.CreateTokenRequest{Name: "Familjen " + kind, Tags: []string{"Familj"}})
 	mustStatus(e.t, resp, body, http.StatusCreated)
 	var tok api.CreateTokenResponse
 	_ = json.Unmarshal(body, &tok)
 	if !tok.ExpiresAt.Equal(e.now.Add(DefaultTokenTTL)) {
 		e.t.Fatalf("token expiry %v", tok.ExpiresAt)
+	}
+	if srv, token, err := api.ParseEnrollLink(tok.Link); err != nil || token != tok.Token || srv == "" {
+		e.t.Fatalf("link %q: %q %q %v", tok.Link, srv, token, err)
 	}
 
 	resp, body = e.do("POST", api.PathEnroll, api.EnrollRequest{Token: tok.Token, Hostname: "ha-1", Kind: kind, AgentVersion: "0.1.0"}, nil)
@@ -111,8 +109,6 @@ func (e *env) enroll(kind string) (string, []byte) {
 	mustStatus(e.t, resp, body, http.StatusUnauthorized)
 	return er.HostID, secret
 }
-
-func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
 
 func validReport(kind string, now time.Time) []byte {
 	b, _ := json.Marshal(report.Report{
@@ -207,9 +203,9 @@ func TestAdminRequiresToken(t *testing.T) {
 		resp, body := e.do("GET", "/api/v1/hosts", nil, hdr)
 		mustStatus(t, resp, body, http.StatusUnauthorized)
 	}
-	resp, body := e.admin("POST", "/api/v1/sites/999/enroll-tokens", nil)
+	resp, body := e.admin("DELETE", "/api/v1/enroll-tokens/abcd", nil)
 	mustStatus(t, resp, body, http.StatusNotFound)
-	resp, body = e.admin("POST", "/api/v1/sites", api.CreateSiteRequest{Name: "  "})
+	resp, body = e.admin("POST", "/api/v1/tags", api.CreateTagRequest{Name: "  "})
 	mustStatus(t, resp, body, http.StatusBadRequest)
 }
 

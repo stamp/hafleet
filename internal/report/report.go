@@ -33,16 +33,17 @@ const (
 
 // Report is a full snapshot of a host, sent on every interval.
 type Report struct {
-	Schema         int              `json:"schema"`
-	Agent          Agent            `json:"agent"`
-	Host           Host             `json:"host"`
-	CollectedAt    time.Time        `json:"collected_at"`
-	Components     []Component      `json:"components,omitempty"`
-	UpdatePolicy   *UpdatePolicy    `json:"update_policy,omitempty"`
-	RebootRequired *RebootRequired  `json:"reboot_required,omitempty"`
-	Backups        []Backup         `json:"backups,omitempty"`
-	Health         Health           `json:"health"`
-	Errors         []CollectorError `json:"errors,omitempty"`
+	Schema          int              `json:"schema"`
+	Agent           Agent            `json:"agent"`
+	Host            Host             `json:"host"`
+	CollectedAt     time.Time        `json:"collected_at"`
+	Components      []Component      `json:"components,omitempty"`
+	UpdatePolicy    *UpdatePolicy    `json:"update_policy,omitempty"`
+	RebootRequired  *RebootRequired  `json:"reboot_required,omitempty"`
+	Backups         []Backup         `json:"backups,omitempty"`
+	BackupLocations []BackupLocation `json:"backup_locations,omitempty"`
+	Health          Health           `json:"health"`
+	Errors          []CollectorError `json:"errors,omitempty"`
 }
 
 // Agent identifies the agent that produced the report.
@@ -113,6 +114,22 @@ type Backup struct {
 	// last backup may be.
 	Schedule    *BackupSchedule `json:"schedule,omitempty"`
 	NextAttempt *time.Time      `json:"next_attempt,omitempty"`
+	// SizeBytes is the size of the latest backup, when known.
+	SizeBytes uint64 `json:"size_bytes,omitempty"`
+}
+
+// BackupLocation is one place backups are kept, with what is stored there
+// (Home Assistant backup agents: this host, a NAS, a cloud bucket). It is
+// informational; the checks use Backups.
+type BackupLocation struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Offsite     bool       `json:"offsite"`
+	Automatic   bool       `json:"automatic"` // automatic backups are stored here
+	Count       int        `json:"count"`
+	TotalBytes  uint64     `json:"total_bytes"`
+	Latest      *time.Time `json:"latest,omitempty"`
+	LatestBytes uint64     `json:"latest_bytes,omitempty"`
 }
 
 // BackupSchedule is Home Assistant's automatic backup schedule.
@@ -125,7 +142,10 @@ type BackupSchedule struct {
 // Health holds general host health signals.
 type Health struct {
 	DiskFreePct *float64 `json:"disk_free_pct,omitempty"`
-	Issues      []string `json:"issues,omitempty"`
+	// DiskTotalBytes and DiskFreeBytes describe the data disk (agent 0.5+).
+	DiskTotalBytes uint64   `json:"disk_total_bytes,omitempty"`
+	DiskFreeBytes  uint64   `json:"disk_free_bytes,omitempty"`
+	Issues         []string `json:"issues,omitempty"`
 }
 
 // CollectorError records a collector that failed, so a partial report is

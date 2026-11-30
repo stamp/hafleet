@@ -13,6 +13,9 @@ import (
 	"github.com/stamp/hafleet/internal/server/store"
 )
 
+// EventRetention is how long update and backup events are kept.
+const EventRetention = 90 * 24 * time.Hour
+
 // MaintenanceConfig controls report pruning and database backups.
 type MaintenanceConfig struct {
 	ReportRetention time.Duration // reports older than this are pruned (latest per host kept)
@@ -35,6 +38,12 @@ func RunMaintenance(ctx context.Context, st store.Store, cfg MaintenanceConfig, 
 	defer backup.Stop()
 
 	doPrune := func() {
+		// Events feed the timelines and backup history: keep a quarter.
+		if n, err := st.PruneEvents(ctx, time.Now().Add(-EventRetention)); err != nil {
+			log.Error("prune events", "err", err)
+		} else if n > 0 {
+			log.Info("pruned events", "count", n)
+		}
 		if cfg.ReportRetention <= 0 {
 			return
 		}

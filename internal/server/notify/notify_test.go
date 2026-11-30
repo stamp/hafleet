@@ -18,7 +18,7 @@ func sampleEvent() Event {
 	return Event{
 		Kind: KindOpened, Level: "crit", Title: "Backup ha-backup is 30h old", URL: "https://hafleet.example/hosts/h_1",
 		Time: time.Date(2026, 11, 30, 6, 0, 0, 0, time.UTC),
-		Items: []Item{{AlertID: 7, Host: "ha-familjen", HostID: "h_1", Site: "Familjen", Key: "backup-old:ha-backup", Level: "crit",
+		Items: []Item{{AlertID: 7, Host: "Familjen", Hostname: "ha-familjen", HostID: "h_1", Key: "backup-old:ha-backup", Level: "crit",
 			Title: "Backup ha-backup is 30h old", Detail: "Last success 2026-11-29 00:00", URL: "https://hafleet.example/hosts/h_1"}},
 	}
 }
@@ -41,7 +41,7 @@ func TestNtfy(t *testing.T) {
 		got.Header.Get("Title") != "Backup ha-backup is 30h old" {
 		t.Fatalf("headers = %v", got.Header)
 	}
-	if !strings.Contains(body, "Familjen · ha-familjen") || !strings.Contains(body, "Last success") {
+	if !strings.Contains(body, "Familjen (ha-familjen)") || !strings.Contains(body, "Last success") {
 		t.Fatalf("body = %q", body)
 	}
 
@@ -86,11 +86,11 @@ func TestWebhookAndErrors(t *testing.T) {
 
 func TestPlainTextDigest(t *testing.T) {
 	e := Event{Kind: KindDigest, Title: "hafleet: 2 open alerts", Body: "Daily summary", Items: []Item{
-		{Host: "a", Site: "S", Level: "crit", Title: "Agent silent"},
-		{Host: "b", Site: "S", Level: "warn", Title: "Low disk"},
+		{Host: "a", Level: "crit", Title: "Agent silent"},
+		{Host: "b", Level: "warn", Title: "Low disk"},
 	}}
 	subj, body := PlainText(e)
-	if subj != "hafleet: 2 open alerts" || !strings.Contains(body, "[CRIT] S · a: Agent silent") || !strings.Contains(body, "[WARN] S · b: Low disk") {
+	if subj != "hafleet: 2 open alerts" || !strings.Contains(body, "[CRIT] a: Agent silent") || !strings.Contains(body, "[WARN] b: Low disk") {
 		t.Fatalf("plain text:\n%s", body)
 	}
 }
@@ -157,7 +157,7 @@ func TestEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg := <-msgs
-	for _, want := range []string{"From: hafleet@example.se", "To: stamp@example.se", "Subject: [hafleet CRITICAL] Backup ha-backup is 30h old", "Familjen · ha-familjen"} {
+	for _, want := range []string{"From: hafleet@example.se", "To: stamp@example.se", "Subject: [hafleet CRITICAL] Backup ha-backup is 30h old", "Familjen (ha-familjen)"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message missing %q:\n%s", want, msg)
 		}
@@ -248,7 +248,7 @@ func fakeBroker(t *testing.T, refuse byte) (url string, got func() ([]published,
 func TestMQTT(t *testing.T) {
 	url, got := fakeBroker(t, 0)
 	m := &MQTT{URL: url, Prefix: "hafleet"}
-	if err := m.PublishHostState(context.Background(), "h_1", HostState{Host: "ha-familjen", Level: "crit", OpenAlerts: 2}); err != nil {
+	if err := m.PublishHostState(context.Background(), "h_1", HostState{Name: "ha-familjen", Level: "crit", OpenAlerts: 2}); err != nil {
 		t.Fatal(err)
 	}
 	pubs, connect := got()
@@ -288,7 +288,7 @@ func TestMQTTDiscovery(t *testing.T) {
 	url, got := fakeBroker(t, 0)
 	m := &MQTT{URL: url, Discovery: true, Version: "1.0"}
 	seen := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	st := HostState{HostID: "h_1", Host: "homeassistant", Site: "Familjen", Kind: "haos", AgentVersion: "0.3.0",
+	st := HostState{HostID: "h_1", Name: "Familjen (homeassistant)", Hostname: "homeassistant", Kind: "haos", AgentVersion: "0.3.0",
 		Level: "warn", Problem: "Low disk space", OpenAlerts: 1, ActiveAlerts: 1, LastSeen: &seen,
 		Areas:  map[string]string{"online": "ok", "updates": "ok", "backup": "ok", "health": "warn"},
 		Alerts: []AlertState{{ID: 7, Key: "disk", Area: "health", Level: "warn", Title: "Low disk space", OpenedAt: seen}},

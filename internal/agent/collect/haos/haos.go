@@ -131,6 +131,9 @@ func (c Collector) Collect(ctx context.Context, r *report.Report) error {
 		if hi.DiskTotal > 0 {
 			pct := math.Round(hi.DiskFree/hi.DiskTotal*1000) / 10
 			r.Health.DiskFreePct = &pct
+			// The Supervisor reports GiB with one decimal.
+			r.Health.DiskTotalBytes = uint64(hi.DiskTotal * (1 << 30))
+			r.Health.DiskFreeBytes = uint64(hi.DiskFree * (1 << 30))
 		}
 	}
 

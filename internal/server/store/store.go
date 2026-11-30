@@ -12,21 +12,40 @@ var (
 	ErrTokenInvalid = errors.New("enrollment token invalid, used or expired")
 )
 
-// Site is a customer or location (a family, a company).
-type Site struct {
+// Tag groups hosts (a customer, family, location). A host can have several.
+type Tag struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// EnrollToken describes an unused, unexpired enrollment token. The token
-// itself is never stored; ID is the hex SHA-256 of it.
+// EnrollToken describes an enrollment token. The token itself is never
+// stored; ID is the hex SHA-256 of it. Name and Tags are given to the host
+// that enrolls with it.
 type EnrollToken struct {
-	ID        string    `json:"id"`
-	SiteID    int64     `json:"site_id"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Tags      []string   `json:"tags"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at,omitempty"`
+	HostID    string     `json:"host_id,omitempty"`
 }
+
+// Event is something that happened on a host, kept for the timelines.
+type Event struct {
+	ID     int64     `json:"id"`
+	HostID string    `json:"host_id"`
+	At     time.Time `json:"at"`
+	Kind   string    `json:"kind"`   // EventUpdate, EventBackup
+	Key    string    `json:"key"`    // component or backup location
+	Detail string    `json:"detail"` // JSON
+}
+
+const (
+	EventUpdate = "update"
+	EventBackup = "backup"
+)
 
 // ErrConflict is returned when a name is already taken.
 var ErrConflict = errors.New("name already in use")
@@ -34,7 +53,8 @@ var ErrConflict = errors.New("name already in use")
 // Host is a machine running an agent.
 type Host struct {
 	ID           string    `json:"id"`
-	SiteID       int64     `json:"site_id"`
+	Name         string    `json:"name"` // display name, set by the admin
+	Tags         []string  `json:"tags"` // sorted
 	Hostname     string    `json:"hostname"`
 	Kind         string    `json:"kind"`
 	AgentVersion string    `json:"agent_version"`
@@ -49,10 +69,17 @@ type Host struct {
 	SecretRotatedAt time.Time `json:"secret_rotated_at"`
 }
 
-// HostSummary is a host joined with its site, for listings.
+// HostSummary is a host as listed.
 type HostSummary struct {
 	Host
-	SiteName string `json:"site_name"`
+}
+
+// DisplayName is the host's name, or its hostname when it has none.
+func (h Host) DisplayName() string {
+	if h.Name != "" {
+		return h.Name
+	}
+	return h.Hostname
 }
 
 // Alert is an open or closed problem on a host, from a status check.
@@ -84,24 +111,38 @@ type AlertFilter struct {
 
 // Store is implemented by the SQLite store and the in-memory test store.
 type Store interface {
-	CreateSite(ctx context.Context, name string, now time.Time) (Site, error)
-	ListSites(ctx context.Context) ([]Site, error)
-	// RenameSite returns ErrNotFound or ErrConflict.
-	RenameSite(ctx context.Context, id int64, name string) error
+	ListTags(ctx context.Context) ([]Tag, error)
+	// CreateTag returns ErrConflict if the name is taken.
+	CreateTag(ctx context.Context, name string, now time.Time) (Tag, error)
+	// RenameTag returns ErrNotFound or ErrConflict.
+	RenameTag(ctx context.Context, id int64, name string) error
+	// DeleteTag removes the tag from every host; ErrNotFound if unknown.
+	DeleteTag(ctx context.Context, id int64) error
+	// TagSettings returns the tag's threshold overrides (JSON), or nil.
+	TagSettings(ctx context.Context, tagID int64) ([]byte, error)
+	SetTagSettings(ctx context.Context, tagID int64, settings []byte, now time.Time) error
 
-	// CreateEnrollToken stores the hash of a one-time enrollment token.
-	CreateEnrollToken(ctx context.Context, siteID int64, tokenHash []byte, expires, now time.Time) error
-	// ListEnrollTokens returns a site's unused tokens that have not expired.
-	ListEnrollTokens(ctx context.Context, siteID int64, now time.Time) ([]EnrollToken, error)
+	// CreateEnrollToken stores the hash of a one-time enrollment token
+	// with the name and tags the new host gets.
+	CreateEnrollToken(ctx context.Context, tokenHash []byte, name string, tags []string, expires, now time.Time) error
+	// ListEnrollTokens returns unused tokens that have not expired.
+	ListEnrollTokens(ctx context.Context, now time.Time) ([]EnrollToken, error)
+	// GetEnrollToken returns a token, used or not; ErrNotFound if unknown.
+	GetEnrollToken(ctx context.Context, tokenHash []byte) (EnrollToken, error)
 	// DeleteEnrollToken removes an unused token; ErrNotFound if there is none.
-	DeleteEnrollToken(ctx context.Context, siteID int64, tokenHash []byte) error
-	// Enroll consumes a token and creates the host in one transaction.
-	// It returns ErrTokenInvalid if the token is unknown, used or expired.
+	DeleteEnrollToken(ctx context.Context, tokenHash []byte) error
+	// Enroll consumes a token and creates the host, with the token's name
+	// and tags (creating missing tags), in one transaction. It returns
+	// ErrTokenInvalid if the token is unknown, used or expired.
 	Enroll(ctx context.Context, tokenHash []byte, h Host, now time.Time) (Host, error)
 
 	GetHost(ctx context.Context, id string) (Host, error)
 	ListHosts(ctx context.Context) ([]HostSummary, error)
 	RevokeHost(ctx context.Context, id string) error
+	// SetHostName sets the display name; ErrNotFound if unknown.
+	SetHostName(ctx context.Context, id, name string) error
+	// SetHostTags replaces the host's tags, creating missing ones.
+	SetHostTags(ctx context.Context, id string, tags []string, now time.Time) error
 
 	// SetNextSecret stores a pending secret unless one is already pending,
 	// and returns the pending secret (so a retried rotation gets the same).
@@ -120,9 +161,13 @@ type Store interface {
 	// latest report per host.
 	PruneReports(ctx context.Context, cutoff time.Time) (int64, error)
 
-	// SiteSettings returns the site's threshold overrides (JSON), or nil.
-	SiteSettings(ctx context.Context, siteID int64) ([]byte, error)
-	SetSiteSettings(ctx context.Context, siteID int64, settings []byte, now time.Time) error
+	// AddEvents stores events, skipping ones already stored (same host,
+	// kind, key and time).
+	AddEvents(ctx context.Context, events []Event) error
+	// ListEvents returns a host's events since a time, oldest first.
+	ListEvents(ctx context.Context, hostID string, since time.Time) ([]Event, error)
+	// PruneEvents deletes events older than cutoff.
+	PruneEvents(ctx context.Context, cutoff time.Time) (int64, error)
 
 	// SaveAlert inserts an alert (ID 0) or updates it, returning it.
 	SaveAlert(ctx context.Context, a Alert) (Alert, error)
