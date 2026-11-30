@@ -1,5 +1,5 @@
 name: hafleet agent
-version: "0.2.0"
+version: "0.3.0"
 slug: hafleet_agent
 description: Reports updates, backups and health of this Home Assistant to a hafleet server
 url: https://github.com/stamp/hafleet
