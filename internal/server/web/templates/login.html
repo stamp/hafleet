@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in · hafleet</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="center">
+<form class="card login" method="post" action="/login">
+  <h1>hafleet</h1>
+  {{if .Error}}<p class="error">Wrong token.</p>{{end}}
+  <label for="token">Admin token</label>
+  <input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+  <button type="submit">Log in</button>
+  <p class="muted small">hafleet {{.Version}}</p>
+</form>
+</body>
+</html>

@@ -27,7 +27,7 @@ images:
 # Local server with a database in ./tmp
 run-server: build
 	mkdir -p tmp
-	HAFLEET_ADMIN_TOKEN=dev HAFLEET_DATABASE_PATH=tmp/hafleet.db HAFLEET_LOG_LEVEL=debug bin/hafleet-server
+	HAFLEET_ADMIN_TOKEN=dev HAFLEET_INSECURE_COOKIES=true HAFLEET_DATABASE_PATH=tmp/hafleet.db HAFLEET_LOG_LEVEL=debug bin/hafleet-server
 
 # Print what the agent collects on this machine
 dump: build

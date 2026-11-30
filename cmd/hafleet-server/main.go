@@ -40,6 +40,7 @@ type config struct {
 	backupDir       string
 	backupKeep      int
 	logLevel        slog.Level
+	insecureCookies bool
 }
 
 func env(key, def string) string {
@@ -69,6 +70,7 @@ func loadConfig() (config, error) {
 	if c.backupKeep, err = strconv.Atoi(env("HAFLEET_BACKUP_KEEP", "14")); err != nil {
 		return c, fmt.Errorf("HAFLEET_BACKUP_KEEP: %w", err)
 	}
+	c.insecureCookies = os.Getenv("HAFLEET_INSECURE_COOKIES") == "true"
 	if err := c.logLevel.UnmarshalText([]byte(env("HAFLEET_LOG_LEVEL", "info"))); err != nil {
 		return c, fmt.Errorf("HAFLEET_LOG_LEVEL: %w", err)
 	}
@@ -121,7 +123,7 @@ func serve(cfg config, log *slog.Logger) error {
 	}
 	defer st.Close()
 
-	srv := server.New(st, server.Config{AdminToken: cfg.adminToken, Interval: cfg.interval}, log, nil)
+	srv := server.New(st, server.Config{AdminToken: cfg.adminToken, Interval: cfg.interval, InsecureCookies: cfg.insecureCookies}, log, nil)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           srv.Handler(),

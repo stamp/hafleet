@@ -8,10 +8,10 @@ A small agent on each host pushes a status report over HTTPS to a central
 server. The server never connects to the hosts, so it works across NAT,
 separate Tailscale tailnets and customer networks without any VPN.
 
-> **Status:** milestone M0. Enrollment, signed reports, storage and the
-> HAOS/Linux base collectors work. Update policy (unattended-upgrades),
-> containers, rules, alerts, the portal and vulnerability scanning follow in
-> M1–M4.
+> **Status:** milestone M1. Agents report packages, automatic updates,
+> reboots, containers and backups; the portal shows an overview and a page
+> per host. Alerts (M2), HA Core details (M3) and vulnerability scanning
+> (M4) follow.
 
 ## Components
 
@@ -50,9 +50,50 @@ The token is single use and valid for 24 hours (`-ttl` to change).
 | `HAFLEET_BACKUP_DIR` | `<db dir>/backup` | Daily `VACUUM INTO` backups; `off` disables |
 | `HAFLEET_BACKUP_KEEP` | `14` | Number of backups to keep |
 | `HAFLEET_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `HAFLEET_INSECURE_COOKIES` | `false` | Set `true` only to use the portal over plain HTTP for local testing |
 
 Never copy the database file itself while the server runs; use the files in
 the backup directory.
+
+## Portal
+
+Open the server URL and log in with `HAFLEET_ADMIN_TOKEN`. The overview
+lists all hosts, worst first, with online, updates, backup and health
+columns. Each host has a page with what needs attention, packages,
+automatic update settings, versions, containers and backups.
+
+## What the Linux agent checks
+
+| Area | Source on the host (read-only) |
+| --- | --- |
+| Pending updates and security updates | `/var/lib/dpkg/status` and the apt lists in `/var/lib/apt/lists` (plain, gz or lz4); backports and other NotAutomatic archives are ignored, held and phased packages are counted separately |
+| Package list age | `apt` list and periodic stamp times |
+| Automatic updates | effective config from `/etc/apt/apt.conf.d/*` and `apt.conf`: unattended-upgrades on/off, automatic reboot and its time, allowed origins; apt timers; last run in `unattended-upgrades.log` |
+| Reboot required | `/var/run/reboot-required` and `.pkgs` |
+| Containers | Docker or Podman API through the socket proxy: image, digest, version label, restart policy, whether it starts again after a reboot (Podman: Quadlet/systemd units and `podman-restart.service`) |
+| Backups | status files, see below |
+| Host | hostname, OS release, kernel, uptime, free disk |
+
+The agent never runs apt or changes anything on the host.
+
+### Backup status files
+
+Backup scripts report by writing a file per job to
+`/var/lib/hafleet/backup.d/` on the host:
+
+```sh
+# simplest: the file's modification time is the last success
+touch /var/lib/hafleet/backup.d/nas-rsync.ok
+
+# or JSON with more detail
+cat > /var/lib/hafleet/backup.d/restic.json <<JSON
+{"name": "restic-volumes", "type": "restic", "location": "b2:ha-home",
+ "offsite": true, "last_success": "$(date -Is)", "last_attempt_ok": true}
+JSON
+```
+
+Mark backups stored away from the host with `"offsite": true`; the portal
+warns when no offsite backup succeeded in the last 7 days.
 
 ## Installing an agent
 
@@ -88,6 +129,8 @@ Enable the API socket (`systemctl enable --now podman.socket`) and use
 | `HAFLEET_STATE_DIR` | `/var/lib/hafleet-agent` | Where the host id and secret are stored |
 | `HAFLEET_HOST_ROOT` | `/host` | Host root file system mount |
 | `HAFLEET_INTERVAL` | from server | Override the report interval, e.g. `5m` |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker/Podman API, normally `tcp://socket-proxy:2375` |
+| `HAFLEET_BACKUP_STATUS_DIR` | `/var/lib/hafleet/backup.d` | Backup status files (host path) |
 | `HAFLEET_LOG_LEVEL` | `info` | Log level |
 
 `hafleet-agent -dump` prints the report it would send, without contacting
@@ -131,7 +174,7 @@ The report format is described in [docs/report-format.md](docs/report-format.md)
 ```sh
 go mod tidy        # first time: fetches modernc.org/sqlite and writes go.sum
 make test
-make run-server    # local server with the database in ./tmp
+make run-server    # local server on http://localhost:8080, database in ./tmp
 make dump          # what the agent collects on this machine
 ```
 

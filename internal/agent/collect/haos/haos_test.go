@@ -65,7 +65,7 @@ func TestCollect(t *testing.T) {
 	if c := byName["core_mosquitto"]; c.Type != report.ComponentHAApp || c.Extra["title"] != "Mosquitto broker" {
 		t.Fatalf("addon = %+v", c)
 	}
-	if len(r.Backups) != 1 || r.Backups[0].Name != "Ny" || r.Backups[0].Location != "local,nas" {
+	if len(r.Backups) != 1 || r.Backups[0].Name != "Ny" || r.Backups[0].Location != "local,nas" || !r.Backups[0].Offsite {
 		t.Fatalf("backups = %+v", r.Backups)
 	}
 	if strings.Join(r.Health.Issues, ";") != "unsupported: os;issue: free_space/system" {

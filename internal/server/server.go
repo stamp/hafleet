@@ -35,6 +35,9 @@ const (
 type Config struct {
 	AdminToken string
 	Interval   time.Duration
+	// InsecureCookies drops the Secure flag from the portal session cookie,
+	// for running the portal over plain HTTP (local testing only).
+	InsecureCookies bool
 }
 
 // Server serves the agent and admin API.
@@ -77,6 +80,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/hosts", s.admin(s.listHosts))
 	mux.HandleFunc("GET /api/v1/hosts/{id}/report", s.admin(s.hostReport))
 	mux.HandleFunc("POST /api/v1/hosts/{id}/revoke", s.admin(s.revokeHost))
+
+	// Portal.
+	s.webRoutes(mux)
 	return mux
 }
 
