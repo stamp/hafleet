@@ -20,7 +20,7 @@ Suppress false positives in Dependency-Track; they disappear here on the next re
       <td class="nowrap"><a href="{{vulnurl .Vuln.ID}}" rel="noopener" target="_blank">{{.Vuln.ID}}</a><br>
         <span class="sev {{sevclass .Vuln.Severity}}">{{.Vuln.Severity}}</span>{{if .Vuln.CVSS}} <span class="muted small">{{printf "%.1f" .Vuln.CVSS}}</span>{{end}}</td>
       <td>{{.Vuln.Component}} <span class="muted">{{.Vuln.Version}}</span>{{range .Where}}<span class="sub mono">{{.}}</span>{{end}}</td>
-      <td>{{range $i, $h := .Hosts}}{{if $i}}, {{end}}<a href="/hosts/{{$h.ID}}">{{$h.Hostname}}</a>{{end}}</td>
+      <td>{{range $i, $h := .Hosts}}{{if $i}}, {{end}}<a href="/hosts/{{$h.ID}}" title="{{$h.Hostname}}">{{$h.SiteName}}</a>{{end}}</td>
     </tr>{{end}}
     </tbody>
   </table></div>

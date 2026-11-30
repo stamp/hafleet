@@ -87,3 +87,16 @@ details.danger summary::-webkit-details-marker { display: none; }
 details.danger[open] { border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .danger-btn { background: var(--crit); }
 form.inline { display: inline; }
+.site-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.site-hosts, .tokens { list-style: none; padding: 0; margin: 0 0 12px; }
+.site-hosts li, .tokens li { padding: 4px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.tokens form { display: inline; }
+h3 { font-size: 13px; margin: 8px 0 4px; font-weight: 500; }
+.inline-form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.inline-form input { padding: 4px 8px; }
+select { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.site-actions details[open] { flex-basis: 100%; }
+.site-actions details form { margin-top: 6px; }
+.token { font-size: 14px; user-select: all; word-break: break-all; white-space: pre-wrap; }
+.host-title { display: flex; flex-direction: column; }
+.host-title .muted { font-size: 14px; font-weight: 400; }

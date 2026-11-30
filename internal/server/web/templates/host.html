@@ -1,7 +1,7 @@
-{{template "head" .Row.Host.Hostname}}
+{{template "head" (printf "%s · %s" .Row.Host.SiteName .Row.Host.Hostname)}}
 {{$now := .Now}}{{$r := .Row.Report}}
-<p class="crumbs"><a href="/">Overview</a> / {{.Row.Host.SiteName}}</p>
-<h1>{{template "dot" (.Row.Status.Worst "")}}{{.Row.Host.Hostname}}</h1>
+<p class="crumbs"><a href="/">Overview</a> / <a href="/sites">Sites</a></p>
+<h1>{{template "dot" (.Row.Status.Worst "")}}<span class="host-title">{{.Row.Host.SiteName}}<span class="muted">{{.Row.Host.Hostname}}</span></span></h1>
 <p class="muted">
   {{.Row.Host.Kind}} agent {{.Row.Host.AgentVersion}} · last report {{since $now .Row.Host.LastSeen}}
   {{with $r}}· {{.Host.OS}} · kernel {{.Host.Kernel}} · {{.Host.Arch}}{{end}}
@@ -134,7 +134,7 @@
     <form method="post" action="/hosts/{{$.Row.Host.ID}}/rotate"><button class="small-btn ghost">Rotate secret</button></form>
     <details class="danger"><summary class="small-btn ghost">Revoke host…</summary>
       <p class="small">The agent's reports will be rejected and its alerts closed. To bring it back, enroll it again with a new token.</p>
-      <form method="post" action="/hosts/{{$.Row.Host.ID}}/revoke"><button class="small-btn danger-btn">Revoke {{$.Row.Host.Hostname}}</button></form>
+      <form method="post" action="/hosts/{{$.Row.Host.ID}}/revoke"><button class="small-btn danger-btn">Revoke {{$.Row.Host.SiteName}} / {{$.Row.Host.Hostname}}</button></form>
     </details>
   </div>
   {{end}}

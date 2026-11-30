@@ -339,7 +339,7 @@ func evalHealth(h *Host, r *report.Report, th Thresholds) {
 		h.add(AreaHealth, "issue:"+issue, Warn, "Home Assistant: "+issue, "")
 	}
 	for _, e := range r.Errors {
-		h.add(AreaHealth, "collector:"+e.Collector, Info, "Collector "+e.Collector+" failed", e.Message)
+		h.add(AreaHealth, "collector:"+e.Collector, Warn, "Collector "+e.Collector+" failed", e.Message)
 	}
 }
 

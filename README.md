@@ -42,14 +42,18 @@ Then open Dependency-Track once and change its default `admin`/`admin`
 password. The compose file pins Dependency-Track 4.14: version 5 needs
 PostgreSQL and does not upgrade in place.
 
-Create a site and an enrollment token for it:
+Create a site and an enrollment token for it under **Sites** in the
+portal. The token is shown once, together with the settings to paste into
+the agent, and is single use. Unused tokens are listed per site and can be
+deleted. The same works from the command line:
 
 ```sh
 docker compose exec hafleet hafleet-server site create familjen
 docker compose exec hafleet hafleet-server token create -site 1
 ```
 
-The token is single use and valid for 24 hours (`-ttl` to change).
+The portal shows hosts by site name first, since the hostname is often
+just `homeassistant`.
 
 ### Server configuration
 
@@ -65,6 +69,7 @@ The token is single use and valid for 24 hours (`-ttl` to change).
 | `HAFLEET_BACKUP_KEEP` | `14` | Number of backups to keep |
 | `HAFLEET_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `HAFLEET_INSECURE_COOKIES` | `false` | `true` lets you log in over plain HTTP (local testing). Without it the browser drops the Secure session cookie on HTTP, and the login page says so |
+| `HAFLEET_AGENT_URL` | `HAFLEET_PUBLIC_URL` | Server address shown in the agent settings next to a new enrollment token; set it when agents use a separate domain |
 | `HAFLEET_TRUSTED_PROXIES` | – | Reverse proxies whose `X-Forwarded-For` is trusted, as CIDRs or `private`. Used for client addresses in logs and login limits |
 | `HAFLEET_PUBLIC_URL` | – | The portal's URL, used for links in notifications |
 | `HAFLEET_DIGEST_TIME` | `07:00` | Local time of the daily summary; `off` disables it |
@@ -227,6 +232,35 @@ Enable the API socket (`systemctl enable --now podman.socket`) and use
 `docker-compose.podman.yml`. For rootless Podman, point the proxy at
 `/run/user/<uid>/podman/podman.sock` and enable lingering for the user.
 
+### With an existing socket proxy
+
+Any read-only Docker API proxy works; point `DOCKER_HOST` at it. With
+[11notes/socket-proxy](https://github.com/11notes/docker-socket-proxy),
+which serves a unix socket in a volume, owned by uid/gid 1000:
+
+```yaml
+  hafleet-agent:
+    image: ghcr.io/stamp/hafleet-agent:latest
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    group_add: ["1000"] # the proxy socket's group (SOCKET_PROXY_GID)
+    environment:
+      HAFLEET_SERVER: ${HAFLEET_SERVER}
+      HAFLEET_ENROLL_TOKEN: ${ENROLL_TOKEN}
+      DOCKER_HOST: unix:///run/proxy/docker.sock
+    volumes:
+      - /:/host:ro
+      - agent-state:/var/lib/hafleet-agent
+      - socket-proxy.run:/run/proxy:ro
+    depends_on:
+      socket-proxy:
+        condition: service_healthy
+```
+
+The agent runs without capabilities, so it needs the socket's group
+rather than root's ability to override file permissions. If the proxy
+runs in another compose project, declare its volume as `external`.
+
 ### Home Assistant OS
 
 1. Add `https://github.com/stamp/hafleet` as an app repository in Home Assistant.
@@ -310,13 +344,19 @@ agent uses locally (HA token, restic password) are never sent.
 Agent endpoints (signed): `POST /api/v1/enroll` (token instead of
 signature), `POST /api/v1/report`, `GET /api/v1/agent/config`.
 
-Admin endpoints (`Authorization: Bearer $HAFLEET_ADMIN_TOKEN`):
+Admin endpoints take `Authorization: Bearer $HAFLEET_ADMIN_TOKEN`, or the
+portal session cookie. With the cookie you can open GET endpoints straight
+in a logged-in browser, such as `/api/v1/hosts`; POST, PUT, PATCH and
+DELETE with the cookie must come from the portal's own origin.
 
 | Method and path | Description |
 | --- | --- |
 | `GET /api/v1/sites` | List sites |
 | `POST /api/v1/sites` | Create a site: `{"name": "familjen"}` |
+| `PATCH /api/v1/sites/{id}` | Rename a site: `{"name": "Mormor"}` |
+| `GET /api/v1/sites/{id}/enroll-tokens` | Unused tokens (id is the token's SHA-256) |
 | `POST /api/v1/sites/{id}/enroll-tokens` | Create a token: `{"ttl_hours": 24}` |
+| `DELETE /api/v1/sites/{id}/enroll-tokens/{tid}` | Delete an unused token |
 | `GET /api/v1/hosts` | List hosts with last seen time |
 | `GET /api/v1/hosts/{id}/report` | Latest raw report |
 | `POST /api/v1/hosts/{id}/revoke` | Revoke a host |
