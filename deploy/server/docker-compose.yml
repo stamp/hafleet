@@ -9,6 +9,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
     environment:
+      HAFLEET_AGENT_DOMAIN: ${HAFLEET_AGENT_DOMAIN}
       HAFLEET_DOMAIN: ${HAFLEET_DOMAIN}
       DTRACK_DOMAIN: ${DTRACK_DOMAIN}
 
@@ -18,6 +19,8 @@ services:
     environment:
       HAFLEET_ADMIN_TOKEN: ${HAFLEET_ADMIN_TOKEN}
       HAFLEET_PUBLIC_URL: https://${HAFLEET_DOMAIN}
+      # Agent API only, for the internet-facing domain (see Caddyfile).
+      HAFLEET_AGENT_LISTEN: ":8081"
       HAFLEET_DATABASE_PATH: /data/hafleet.db
       HAFLEET_BACKUP_KEEP: "14"
       HAFLEET_TIMEZONE: Europe/Stockholm

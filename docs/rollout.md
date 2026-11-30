@@ -28,7 +28,7 @@ host.
 
 1. Settings → Apps → App store → ⋮ → Repositories → add
    `https://github.com/stamp/hafleet`.
-2. Install **hafleet agent**, set `server` and `enroll_token`, start it,
+2. Install **hafleet agent**, set `server` (the agent domain) and `enroll_token`, start it,
    and turn on **Start on boot** and **Watchdog**.
 3. The log shows `enrolled` and then `report sent`.
 
@@ -38,7 +38,7 @@ host.
 mkdir -p /opt/hafleet-agent && cd /opt/hafleet-agent
 curl -fsSLO https://raw.githubusercontent.com/stamp/hafleet/main/deploy/agent/docker-compose.yml
 cat > .env <<EOF
-HAFLEET_SERVER=https://hafleet.example.se
+HAFLEET_SERVER=https://agents.hafleet.example.se
 ENROLL_TOKEN=<token>
 # Home Assistant Container only:
 HA_URL=http://<host ip>:8123

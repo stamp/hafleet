@@ -92,14 +92,7 @@ func New(st store.Store, cfg Config, log *slog.Logger, now func() time.Time) *Se
 // Handler returns the HTTP handler with all routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.healthz)
-
-	// Agent API.
-	mux.HandleFunc("POST "+api.PathEnroll, s.enroll)
-	mux.HandleFunc("POST "+api.PathReport, s.agentAuth(maxReportBytes, s.report))
-	mux.HandleFunc("GET "+api.PathAgentConfig, s.agentAuth(0, s.agentConfig))
-	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxSBOMBytes, s.sbom))
-	mux.HandleFunc("POST "+api.PathRotate, s.agentAuth(maxSmallBody, s.rotate))
+	s.agentRoutes(mux)
 
 	// Admin API.
 	mux.HandleFunc("GET /api/v1/sites", s.admin(s.listSites))
@@ -118,6 +111,24 @@ func (s *Server) Handler() http.Handler {
 	// Portal.
 	s.webRoutes(mux)
 	return mux
+}
+
+// AgentHandler serves only the agent API and /healthz. Run it on its own
+// listener to expose agents to the internet while the portal and admin API
+// stay on an internal address.
+func (s *Server) AgentHandler() http.Handler {
+	mux := http.NewServeMux()
+	s.agentRoutes(mux)
+	return mux
+}
+
+func (s *Server) agentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("POST "+api.PathEnroll, s.enroll)
+	mux.HandleFunc("POST "+api.PathReport, s.agentAuth(maxReportBytes, s.report))
+	mux.HandleFunc("GET "+api.PathAgentConfig, s.agentAuth(0, s.agentConfig))
+	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxSBOMBytes, s.sbom))
+	mux.HandleFunc("POST "+api.PathRotate, s.agentAuth(maxSmallBody, s.rotate))
 }
 
 // IssueEnrollToken creates a one-time enrollment token for a site and

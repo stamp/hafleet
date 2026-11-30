@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -326,4 +327,39 @@ func TestSecretRotation(t *testing.T) {
 	}
 	resp, body = e.admin("POST", "/api/v1/hosts/h_missing/rotate", nil)
 	mustStatus(t, resp, body, http.StatusNotFound)
+}
+
+func TestAgentHandlerOnlyServesAgentAPI(t *testing.T) {
+	s := New(memstore.New(), Config{AdminToken: adminToken}, nil, nil)
+	srv := httptest.NewServer(s.AgentHandler())
+	defer srv.Close()
+
+	for path, want := range map[string]int{
+		"/healthz":          http.StatusOK,
+		"/":                 http.StatusNotFound,
+		"/login":            http.StatusNotFound,
+		"/alerts":           http.StatusNotFound,
+		"/static/style.css": http.StatusNotFound,
+		"/api/v1/hosts":     http.StatusNotFound,
+	} {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s: %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+	// Agent endpoints are there: an unknown token is rejected, not 404.
+	resp, err := http.Post(srv.URL+api.PathEnroll, "application/json", strings.NewReader(`{"token":"x","hostname":"h","kind":"linux"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("enroll on agent listener: %d", resp.StatusCode)
+	}
 }

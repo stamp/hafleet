@@ -25,6 +25,13 @@ separate Tailscale tailnets and customer networks without any VPN.
 
 ## Running the server
 
+The server can listen on two ports: `HAFLEET_LISTEN` serves everything,
+and `HAFLEET_AGENT_LISTEN` serves only the agent API (`/api/v1/enroll`,
+`report`, `agent/*`, `sbom`) and `/healthz`. Expose only the agent port to
+the internet and keep the portal internal. The example Caddyfile does
+this: the agent domain proxies to port 8081, while the portal and
+Dependency-Track answer only private networks and Tailscale.
+
 ```sh
 cd deploy/server
 cp .env.example .env   # set domains and HAFLEET_ADMIN_TOKEN
@@ -45,7 +52,8 @@ The token is single use and valid for 24 hours (`-ttl` to change).
 | Variable | Default | Description |
 | --- | --- | --- |
 | `HAFLEET_ADMIN_TOKEN` | – (required) | Bearer token for the admin API |
-| `HAFLEET_LISTEN` | `:8080` | Listen address |
+| `HAFLEET_LISTEN` | `:8080` | Listen address for the portal, admin API and agent API |
+| `HAFLEET_AGENT_LISTEN` | – | Optional second listener with only the agent API, e.g. `:8081` |
 | `HAFLEET_DATABASE_PATH` | `/data/hafleet.db` | SQLite database file |
 | `HAFLEET_AGENT_INTERVAL` | `15m` | Report interval handed to agents |
 | `HAFLEET_REPORT_RETENTION` | `720h` | Report history to keep (the latest per host is always kept) |
@@ -314,13 +322,15 @@ store can be built and tested with `-tags nosqlite`.
 ## Releasing
 
 ```sh
-scripts/release.sh 0.2.0
-git push --follow-tags
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-The script sets the HA app version so Home Assistant offers the update. Pushes
-to `main` publish images tagged `edge`; tags publish `X.Y.Z`, `X.Y` and
-`latest`, signed with cosign and with SBOM and provenance attestations.
+That is all. Pushes to `main` publish images tagged `edge`; a tag publishes
+`X.Y.Z`, `X.Y` and `latest`, signed with cosign and with SBOM and
+provenance attestations. Once the images are pushed, the workflow sets the
+version in `apps/haos/config.yaml` on `main` to the tag and commits it, so
+Home Assistant offers the update, and then creates the GitHub release.
 
 Verify an image before deploying it:
 
