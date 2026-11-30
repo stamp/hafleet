@@ -108,6 +108,18 @@ type Backup struct {
 	LastSuccess   *time.Time `json:"last_success,omitempty"`
 	LastAttempt   *time.Time `json:"last_attempt,omitempty"`
 	LastAttemptOK *bool      `json:"last_attempt_ok,omitempty"`
+	// Schedule and NextAttempt describe automatic backups when the source
+	// has a schedule (Home Assistant), so the server knows how old the
+	// last backup may be.
+	Schedule    *BackupSchedule `json:"schedule,omitempty"`
+	NextAttempt *time.Time      `json:"next_attempt,omitempty"`
+}
+
+// BackupSchedule is Home Assistant's automatic backup schedule.
+type BackupSchedule struct {
+	Recurrence string   `json:"recurrence"`     // daily, custom_days, never
+	Days       []string `json:"days,omitempty"` // mon..sun, for custom_days
+	Time       string   `json:"time,omitempty"` // HH:MM, empty for HA's default time
 }
 
 // Health holds general host health signals.

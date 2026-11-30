@@ -261,3 +261,65 @@ func TestSecurityChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleInterval(t *testing.T) {
+	for _, tc := range []struct {
+		s    *report.BackupSchedule
+		want time.Duration
+	}{
+		{nil, 0},
+		{&report.BackupSchedule{Recurrence: "never"}, 0},
+		{&report.BackupSchedule{Recurrence: "daily"}, 24 * time.Hour},
+		{&report.BackupSchedule{Recurrence: "custom_days", Days: []string{"sun"}}, 7 * 24 * time.Hour},
+		{&report.BackupSchedule{Recurrence: "custom_days", Days: []string{"mon", "thu"}}, 4 * 24 * time.Hour},
+		{&report.BackupSchedule{Recurrence: "custom_days", Days: []string{"sat", "sun", "mon"}}, 5 * 24 * time.Hour},
+		{&report.BackupSchedule{Recurrence: "custom_days"}, 0},
+	} {
+		if got := ScheduleInterval(tc.s); got != tc.want {
+			t.Errorf("%+v: %s, want %s", tc.s, got, tc.want)
+		}
+	}
+}
+
+func TestWeeklyHABackupSchedule(t *testing.T) {
+	now := time.Date(2026, 11, 30, 14, 0, 0, 0, time.UTC)
+	last := time.Date(2026, 11, 29, 3, 43, 0, 0, time.UTC)
+	ok := true
+	r := &report.Report{
+		Backups: []report.Backup{{Type: "ha-backup", Name: "Automatic backup", Offsite: true, LastSuccess: &last,
+			LastAttemptOK: &ok, Schedule: &report.BackupSchedule{Recurrence: "custom_days", Days: []string{"sun"}}}},
+		Health: report.Health{Issues: []string{"issue: no_current_backup/system", "repair (HACS): restart required, Scheduler component"}},
+	}
+	levels := func(r *report.Report, now time.Time) map[string]Level {
+		out := map[string]Level{}
+		for _, c := range Evaluate(r, now, now).Checks {
+			out[c.Key] = c.Level
+		}
+		return out
+	}
+	got := levels(r, now)
+	if _, bad := got["backup-old:Automatic backup"]; bad {
+		t.Errorf("weekly backup one day old flagged: %v", got)
+	}
+	if _, bad := got["no-offsite"]; bad {
+		t.Errorf("offsite flagged: %v", got)
+	}
+	if _, bad := got["issue:issue: no_current_backup/system"]; bad {
+		t.Errorf("Supervisor no_current_backup not filtered: %v", got)
+	}
+	if got["issue:repair (HACS): restart required, Scheduler component"] != Warn {
+		t.Errorf("repair missing: %v", got)
+	}
+	// Seven days and a bit: still within the grace; eight days: too old.
+	if got := levels(r, last.Add(7*24*time.Hour+time.Hour)); got["backup-old:Automatic backup"] != 0 {
+		t.Errorf("flagged within grace: %v", got)
+	}
+	if got := levels(r, last.Add(8*24*time.Hour)); got["backup-old:Automatic backup"] != Crit || got["no-offsite"] != Warn {
+		t.Errorf("not flagged after 8 days: %v", got)
+	}
+	// Daily schedule keeps the 26 h limit.
+	r.Backups[0].Schedule = &report.BackupSchedule{Recurrence: "daily"}
+	if got := levels(r, now); got["backup-old:Automatic backup"] != Crit {
+		t.Errorf("daily backup 34 h old not flagged: %v", got)
+	}
+}

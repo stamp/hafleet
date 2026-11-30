@@ -29,9 +29,11 @@ var responses = map[string]string{
 		"last_attempted_automatic_backup":"2026-11-30T03:05:00+00:00",
 		"last_completed_automatic_backup":"2026-11-29T03:06:00+00:00",
 		"next_automatic_backup":"2026-12-01T03:05:00+00:00"}`,
-	"backup/config/info": `{"config":{"create_backup":{"agent_ids":["backup.local","google_drive.abc"]},"schedule":{"recurrence":"daily"}}}`,
+	"backup/config/info": `{"config":{"create_backup":{"agent_ids":["backup.local","google_drive.abc"]},"schedule":{"recurrence":"custom_days","days":["sun"],"time":"04:16"}}}`,
 	"repairs/list_issues": `{"issues":[
 		{"domain":"homeassistant","issue_id":"deprecated_yaml_x","severity":"warning","ignored":false,"dismissed_version":null},
+		{"domain":"hacs","issue_id":"restart_required_286186485_tags/v3.3.9","severity":"warning","translation_key":"restart_required","translation_placeholders":{"name":"Scheduler component"}},
+		{"domain":"zha","issue_id":"radio","severity":"critical","translation_key":"inconsistent_network_settings"},
 		{"domain":"hacs","issue_id":"old","severity":"error","ignored":true}]}`,
 }
 
@@ -117,7 +119,13 @@ func TestCollect(t *testing.T) {
 	if b.LastAttemptOK == nil || *b.LastAttemptOK {
 		t.Fatalf("last attempt ok = %v", b.LastAttemptOK)
 	}
-	if strings.Join(r.Health.Issues, ";") != "repair: homeassistant deprecated_yaml_x (warning)" {
+	if b.Schedule == nil || b.Schedule.Recurrence != "custom_days" || strings.Join(b.Schedule.Days, ",") != "sun" || b.Schedule.Time != "04:16" ||
+		b.NextAttempt == nil || !b.NextAttempt.Equal(time.Date(2026, 12, 1, 3, 5, 0, 0, time.UTC)) {
+		t.Fatalf("schedule = %+v next = %v", b.Schedule, b.NextAttempt)
+	}
+	if strings.Join(r.Health.Issues, ";") != "repair (Home Assistant): deprecated_yaml_x;"+
+		"repair (HACS): restart required, Scheduler component;"+
+		"repair (ZHA): inconsistent network settings [critical]" {
 		t.Fatalf("issues = %v", r.Health.Issues)
 	}
 }

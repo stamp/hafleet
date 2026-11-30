@@ -168,6 +168,14 @@ defaults. Available fields: `offline_warn`, `offline_crit`,
 `disk_warn_pct`, `disk_crit_pct`, `ha_behind_releases`,
 `security_notify_after`. Durations accept `m`, `h` and `d`.
 
+Home Assistant backups follow the automatic backup schedule set in Home
+Assistant (agent 0.5 or later): with a weekly schedule the limit is a week
+plus the grace that `ha_backup_max_age` allows beyond a day (2 h by
+default), and the offsite limit stretches the same way. The Supervisor's
+`no_current_backup` issue is ignored when Home Assistant reports its
+backups, since the Supervisor does not see backups kept only by a cloud
+backup location.
+
 ### MQTT and Home Assistant
 
 With MQTT configured, every notification is published to
