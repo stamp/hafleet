@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0
+
+- Portal v2: tags, version and alert matrices, onboarding links, logo ([#18](https://github.com/stamp/hafleet/pull/18))
+
 ## 0.5.0
 
 - New portal: fleet, version matrix, alert matrix and timelines, host page, onboarding links
