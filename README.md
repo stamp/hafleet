@@ -87,7 +87,7 @@ Notification channels are enabled by setting their variables:
 | ntfy | `HAFLEET_NTFY_URL` (topic URL, e.g. `https://ntfy.sh/my-topic`), `HAFLEET_NTFY_TOKEN` |
 | E-mail | `HAFLEET_SMTP_HOST`, `HAFLEET_SMTP_PORT` (587 STARTTLS, 465 TLS), `HAFLEET_SMTP_USERNAME`, `HAFLEET_SMTP_PASSWORD`, `HAFLEET_EMAIL_FROM`, `HAFLEET_EMAIL_TO` (comma separated) |
 | Webhook | `HAFLEET_WEBHOOK_URL`, `HAFLEET_WEBHOOK_SECRET` (sent as a bearer token) |
-| MQTT | `HAFLEET_MQTT_URL` (`mqtt://user:pass@host:1883` or `mqtts://…`), `HAFLEET_MQTT_PREFIX` (default `hafleet`) |
+| MQTT | `HAFLEET_MQTT_URL` (`mqtt://user:pass@host:1883` or `mqtts://…`), `HAFLEET_MQTT_PREFIX` (default `hafleet`), `HAFLEET_MQTT_DISCOVERY` (default `true`), `HAFLEET_MQTT_DISCOVERY_PREFIX` (default `homeassistant`) |
 
 Send a test notification to all channels with
 `curl -X POST -H "Authorization: Bearer $HAFLEET_ADMIN_TOKEN" https://hafleet.example.se/api/v1/notify/test`.
@@ -171,12 +171,55 @@ defaults. Available fields: `offline_warn`, `offline_crit`,
 ### MQTT and Home Assistant
 
 With MQTT configured, every notification is published to
-`hafleet/event` and each host keeps a retained summary on
+`hafleet/event` and each host keeps a retained state on
 `hafleet/hosts/<host id>/state`:
 
 ```json
-{"host": "ha-familjen", "site": "Familjen", "level": "warn", "open_alerts": 2,
- "problem": "Low disk space (12% free)", "last_seen": "…", "url": "…"}
+{"host_id": "h_…", "host": "homeassistant", "site": "Familjen", "kind": "haos",
+ "level": "warn", "problem": "Low disk space (12% free)",
+ "open_alerts": 2, "active_alerts": 1,
+ "areas": {"online": "ok", "updates": "ok", "backup": "ok", "health": "warn"},
+ "alerts": [{"id": 7, "key": "disk", "area": "health", "level": "warn",
+             "title": "Low disk space (12% free)", "detail": "…",
+             "opened_at": "…", "silenced": false}],
+ "last_seen": "…", "url": "https://hafleet.example.se/hosts/h_…"}
+```
+
+`level`, `problem`, `active_alerts` and `areas` leave out alerts that are
+acknowledged or snoozed in the portal; `alerts` lists every open alert.
+
+Home Assistant MQTT discovery is on by default, so every host appears as
+a device named after its site, e.g. *Familjen (homeassistant)*, with
+these entities:
+
+| Entity | Type | State |
+| --- | --- | --- |
+| Problem | binary sensor, problem | on while there are active alerts; all of the state above as attributes |
+| Status | sensor, enum | `ok`, `info`, `warn` or `crit` |
+| Active alerts | sensor | number of active alerts |
+| Last seen | sensor, timestamp | last report from the agent |
+| Online | binary sensor, connectivity | off when the host is overdue |
+| Updates, Backup, Health | binary sensor, problem | on when that area has an active alert |
+
+A revoked host's entities are removed. Set `HAFLEET_MQTT_DISCOVERY=false`
+to only publish the topics. An automation that notifies on new problems:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.familjen_homeassistant_problem
+    to: "on"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      title: "{{ state_attr(trigger.entity_id, 'site') }}: {{ state_attr(trigger.entity_id, 'problem') }}"
+      message: >
+        {% for a in state_attr(trigger.entity_id, 'alerts') if not a.silenced %}
+        [{{ a.level }}] {{ a.title }}
+        {% endfor %}
+      data:
+        url: "{{ state_attr(trigger.entity_id, 'url') }}"
 ```
 
 ## What the Linux agent checks

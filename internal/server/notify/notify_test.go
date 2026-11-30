@@ -283,3 +283,70 @@ func TestRemainingLength(t *testing.T) {
 		}
 	}
 }
+
+func TestMQTTDiscovery(t *testing.T) {
+	url, got := fakeBroker(t, 0)
+	m := &MQTT{URL: url, Discovery: true, Version: "1.0"}
+	seen := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	st := HostState{HostID: "h_1", Host: "homeassistant", Site: "Familjen", Kind: "haos", AgentVersion: "0.3.0",
+		Level: "warn", Problem: "Low disk space", OpenAlerts: 1, ActiveAlerts: 1, LastSeen: &seen,
+		Areas: map[string]string{"online": "ok", "updates": "ok", "backup": "ok", "health": "warn"},
+		Alerts: []AlertState{{ID: 7, Key: "disk", Area: "health", Level: "warn", Title: "Low disk space", OpenedAt: seen}},
+		URL:    "https://hafleet.example/hosts/h_1"}
+	if err := m.PublishHostState(context.Background(), "h_1", st); err != nil {
+		t.Fatal(err)
+	}
+	pubs, _ := got()
+	byTopic := map[string]published{}
+	for _, p := range pubs {
+		if !p.retain {
+			t.Errorf("%s not retained", p.topic)
+		}
+		byTopic[p.topic] = p
+	}
+	if len(pubs) != 9 {
+		t.Fatalf("published %d messages: %+v", len(pubs), pubs)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal([]byte(byTopic["homeassistant/binary_sensor/hafleet_h_1/problem/config"].payload), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	dev, _ := cfg["device"].(map[string]any)
+	if cfg["unique_id"] != "hafleet_h_1_problem" || cfg["device_class"] != "problem" ||
+		cfg["state_topic"] != "hafleet/hosts/h_1/state" || cfg["json_attributes_topic"] != "hafleet/hosts/h_1/state" ||
+		dev["name"] != "Familjen (homeassistant)" || dev["model"] != "Home Assistant OS" || dev["configuration_url"] != "https://hafleet.example/hosts/h_1" {
+		t.Fatalf("problem config = %v", cfg)
+	}
+	for _, obj := range []string{"sensor/hafleet_h_1/status", "sensor/hafleet_h_1/active_alerts", "sensor/hafleet_h_1/last_seen",
+		"binary_sensor/hafleet_h_1/online", "binary_sensor/hafleet_h_1/updates", "binary_sensor/hafleet_h_1/backup", "binary_sensor/hafleet_h_1/health"} {
+		if _, ok := byTopic["homeassistant/"+obj+"/config"]; !ok {
+			t.Errorf("missing %s", obj)
+		}
+	}
+	if s := byTopic["hafleet/hosts/h_1/state"].payload; !strings.Contains(s, `"active_alerts":1`) || !strings.Contains(s, `"title":"Low disk space"`) {
+		t.Fatalf("state = %s", s)
+	}
+
+	// The same state again is not republished (no connection is made).
+	start := time.Now()
+	if err := m.PublishHostState(context.Background(), "h_1", st); err != nil || time.Since(start) > time.Second {
+		t.Fatalf("repeat publish: %v after %s", err, time.Since(start))
+	}
+
+	// Revoking removes the state and every entity with empty payloads.
+	url2, got2 := fakeBroker(t, 0)
+	m.URL = url2
+	st.Revoked = true
+	if err := m.PublishHostState(context.Background(), "h_1", st); err != nil {
+		t.Fatal(err)
+	}
+	pubs, _ = got2()
+	if len(pubs) != 9 {
+		t.Fatalf("revoke published %d", len(pubs))
+	}
+	for _, p := range pubs {
+		if p.payload != "" || !p.retain {
+			t.Errorf("revoke %s: %q retain=%v", p.topic, p.payload, p.retain)
+		}
+	}
+}

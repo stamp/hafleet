@@ -17,15 +17,24 @@ import (
 
 // MQTT publishes events to <prefix>/event and a retained state per host to
 // <prefix>/hosts/<host id>/state, so Home Assistant (or anything else) can
-// subscribe. It is a minimal MQTT 3.1.1 client that only publishes with
-// QoS 0 and opens a connection per publish batch.
+// subscribe. With Discovery it also publishes Home Assistant MQTT discovery
+// configs, so every host shows up as a device with problem entities. It is a
+// minimal MQTT 3.1.1 client that only publishes with QoS 0 and opens a
+// connection per publish batch.
 type MQTT struct {
 	// URL is mqtt://user:pass@host:1883 or mqtts://... (TLS).
 	URL      string
 	Prefix   string // default "hafleet"
 	ClientID string // default "hafleet-server"
+	// Discovery publishes Home Assistant discovery configs under
+	// DiscoveryPrefix (default "homeassistant").
+	Discovery       bool
+	DiscoveryPrefix string
+	// Version is reported as the origin of discovered entities.
+	Version string
 
-	mu sync.Mutex
+	mu   sync.Mutex
+	sent map[string]string // retained topic -> last payload, to skip repeats
 }
 
 func (*MQTT) Name() string { return "mqtt" }
@@ -45,12 +54,152 @@ func (m *MQTT) Send(ctx context.Context, e Event) error {
 	return m.publish(ctx, []mqttMessage{{topic: m.prefix() + "/event", payload: b}})
 }
 
+func (m *MQTT) stateTopic(hostID string) string { return m.prefix() + "/hosts/" + hostID + "/state" }
+
 func (m *MQTT) PublishHostState(ctx context.Context, hostID string, s HostState) error {
-	b, err := json.Marshal(s)
-	if err != nil {
+	var msgs []mqttMessage
+	if s.Revoked {
+		// Empty retained payloads delete the state and the entities.
+		msgs = append(msgs, mqttMessage{topic: m.stateTopic(hostID), retain: true})
+		if m.Discovery {
+			for _, c := range m.discovery(hostID, s) {
+				msgs = append(msgs, mqttMessage{topic: c.topic, retain: true})
+			}
+		}
+	} else {
+		b, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		if m.Discovery {
+			msgs = append(msgs, m.discovery(hostID, s)...)
+		}
+		msgs = append(msgs, mqttMessage{topic: m.stateTopic(hostID), payload: b, retain: true})
+	}
+	return m.publishRetained(ctx, msgs)
+}
+
+// publishRetained publishes only the retained messages whose payload
+// differs from what was last sent, so the frequent host syncs do not
+// repeat the same configs and states.
+func (m *MQTT) publishRetained(ctx context.Context, msgs []mqttMessage) error {
+	m.mu.Lock()
+	var todo []mqttMessage
+	for _, msg := range msgs {
+		if last, ok := m.sent[msg.topic]; ok && last == string(msg.payload) {
+			continue
+		}
+		todo = append(todo, msg)
+	}
+	m.mu.Unlock()
+	if len(todo) == 0 {
+		return nil
+	}
+	if err := m.publish(ctx, todo); err != nil {
 		return err
 	}
-	return m.publish(ctx, []mqttMessage{{topic: m.prefix() + "/hosts/" + hostID + "/state", payload: b, retain: true}})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sent == nil {
+		m.sent = map[string]string{}
+	}
+	for _, msg := range todo {
+		m.sent[msg.topic] = string(msg.payload)
+	}
+	return nil
+}
+
+func (m *MQTT) discoveryPrefix() string {
+	if m.DiscoveryPrefix == "" {
+		return "homeassistant"
+	}
+	return strings.TrimSuffix(m.DiscoveryPrefix, "/")
+}
+
+// discovery returns the Home Assistant discovery configs for a host: an
+// overall problem sensor with every open alert as attributes, the status
+// level, the number of active alerts, last seen, and one sensor per area.
+func (m *MQTT) discovery(hostID string, s HostState) []mqttMessage {
+	node := "hafleet_" + discoverySafe(hostID)
+	name := s.Site
+	if s.Host != "" {
+		name += " (" + s.Host + ")"
+	}
+	model := "Linux host"
+	if s.Kind == "haos" {
+		model = "Home Assistant OS"
+	}
+	device := map[string]any{
+		"identifiers":  []string{node},
+		"name":         name,
+		"manufacturer": "hafleet",
+		"model":        model,
+	}
+	if s.AgentVersion != "" {
+		device["sw_version"] = s.AgentVersion
+	}
+	if strings.HasPrefix(s.URL, "http://") || strings.HasPrefix(s.URL, "https://") {
+		device["configuration_url"] = s.URL
+	}
+	origin := map[string]any{"name": "hafleet", "support_url": "https://github.com/stamp/hafleet"}
+	if m.Version != "" {
+		origin["sw_version"] = m.Version
+	}
+	area := func(a string) string {
+		return "{{ 'ON' if value_json.areas.get('" + a + "', 'ok') in ['warn', 'crit'] else 'OFF' }}"
+	}
+	entities := []struct {
+		component, object string
+		cfg               map[string]any
+	}{
+		{"binary_sensor", "problem", map[string]any{
+			"name": "Problem", "device_class": "problem",
+			"value_template":        "{{ 'ON' if value_json.active_alerts > 0 else 'OFF' }}",
+			"json_attributes_topic": m.stateTopic(hostID),
+		}},
+		{"sensor", "status", map[string]any{
+			"name": "Status", "device_class": "enum", "options": []string{"ok", "info", "warn", "crit"},
+			"value_template": "{{ value_json.level }}", "icon": "mdi:list-status",
+		}},
+		{"sensor", "active_alerts", map[string]any{
+			"name": "Active alerts", "state_class": "measurement",
+			"value_template": "{{ value_json.active_alerts }}", "icon": "mdi:alert-outline",
+		}},
+		{"sensor", "last_seen", map[string]any{
+			"name": "Last seen", "device_class": "timestamp", "entity_category": "diagnostic",
+			"value_template": "{{ value_json.last_seen if value_json.last_seen is defined else None }}",
+		}},
+		{"binary_sensor", "online", map[string]any{
+			"name": "Online", "device_class": "connectivity",
+			"value_template": "{{ 'OFF' if value_json.areas.get('online', 'ok') in ['warn', 'crit'] else 'ON' }}",
+		}},
+		{"binary_sensor", "updates", map[string]any{"name": "Updates", "device_class": "problem", "value_template": area("updates")}},
+		{"binary_sensor", "backup", map[string]any{"name": "Backup", "device_class": "problem", "value_template": area("backup")}},
+		{"binary_sensor", "health", map[string]any{"name": "Health", "device_class": "problem", "value_template": area("health")}},
+	}
+	out := make([]mqttMessage, 0, len(entities))
+	for _, e := range entities {
+		e.cfg["unique_id"] = node + "_" + e.object
+		e.cfg["state_topic"] = m.stateTopic(hostID)
+		e.cfg["device"] = device
+		e.cfg["origin"] = origin
+		b, _ := json.Marshal(e.cfg)
+		out = append(out, mqttMessage{
+			topic:   m.discoveryPrefix() + "/" + e.component + "/" + node + "/" + e.object + "/config",
+			payload: b, retain: true,
+		})
+	}
+	return out
+}
+
+// discoverySafe keeps the characters Home Assistant allows in node ids.
+func discoverySafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, s)
 }
 
 type mqttMessage struct {
