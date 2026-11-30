@@ -19,6 +19,19 @@
 </section>
 {{end}}
 
+{{with .Row.Status.SilencedProblems}}
+<section class="card silenced">
+  <details>
+    <summary><h2>Acknowledged and snoozed ({{len .}})</h2></summary>
+    <ul class="problems">
+    {{range .}}<li class="{{level .Level}}">{{template "dot" .Level}}<span class="muted">{{.Title}}</span>{{with .Detail}}<br><span class="muted small">{{.}}</span>{{end}}
+      {{$a := index $.Alerts .Key}}{{if $a.ID}}<div class="alert-meta"><span class="muted small">Alert open since {{ts (ptr $a.OpenedAt)}}</span>{{template "alertactions" (dict "Alert" $a "Now" $.Now "Back" (printf "/hosts/%s" $.Row.Host.ID))}}</div>{{end}}
+    </li>{{end}}
+    </ul>
+  </details>
+</section>
+{{end}}
+
 {{with $r}}
 {{with $.Groups}}
 {{with index . "os-package-set"}}{{range .}}

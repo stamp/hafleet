@@ -100,3 +100,10 @@ select { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px; b
 .token { font-size: 14px; user-select: all; word-break: break-all; white-space: pre-wrap; }
 .host-title { display: flex; flex-direction: column; }
 .host-title .muted { font-size: 14px; font-weight: 400; }
+.silenced summary { cursor: pointer; list-style: none; }
+.silenced summary::-webkit-details-marker { display: none; }
+.silenced summary h2 { display: inline; }
+.silenced summary h2::after { content: " ▸"; color: var(--muted); }
+.silenced details[open] summary h2::after { content: " ▾"; }
+.silenced details[open] summary { margin-bottom: 8px; }
+.silenced .dot { opacity: .5; }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stamp/hafleet/internal/report"
+	"github.com/stamp/hafleet/internal/server/alerts"
 	"github.com/stamp/hafleet/internal/server/registry"
 	"github.com/stamp/hafleet/internal/server/releases"
 	"github.com/stamp/hafleet/internal/server/status"
@@ -91,6 +92,18 @@ func (s *Server) evaluate(ctx context.Context, h store.HostSummary) hostRow {
 	row.Vulns = ec.Vulns
 	if h.Revoked {
 		row.Status.Checks = append(row.Status.Checks, status.Check{Area: status.AreaOnline, Key: "revoked", Level: status.Info, Title: "Host revoked"})
+	}
+	// Acknowledged and snoozed alerts no longer colour the host.
+	if open, err := s.store.ListAlerts(ctx, store.AlertFilter{HostID: h.ID, OpenOnly: true}); err == nil {
+		quiet := map[string]bool{}
+		for _, a := range open {
+			if alerts.Silenced(a, s.now()) {
+				quiet[a.Key] = true
+			}
+		}
+		row.Status.Silence(quiet)
+	} else {
+		s.log.Warn("load alerts", "host", h.ID, "err", err)
 	}
 	return row
 }
