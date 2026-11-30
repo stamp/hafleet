@@ -449,8 +449,10 @@ git push origin v0.2.0
 That is all. Pushes to `main` publish images tagged `edge`; a tag publishes
 `X.Y.Z`, `X.Y` and `latest`, signed with cosign and with SBOM and
 provenance attestations. Once the images are pushed, the workflow sets the
-version in `apps/haos/config.yaml` on `main` to the tag and commits it, so
-Home Assistant offers the update, and then creates the GitHub release.
+version in `apps/haos/config.yaml` on `main` to the tag, adds the merged
+PRs since the previous tag to `apps/haos/CHANGELOG.md` (what Home Assistant
+shows for the update) and commits both, so Home Assistant offers the
+update, and then creates the GitHub release.
 
 Verify an image before deploying it:
 
