@@ -4,6 +4,7 @@ package storetest
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("Alerts", func(t *testing.T) { testAlerts(t, newStore(t)) })
 	t.Run("SettingsAndKV", func(t *testing.T) { testSettingsKV(t, newStore(t)) })
 	t.Run("SecretRotation", func(t *testing.T) { testRotation(t, newStore(t)) })
+	t.Run("SitesAndTokens", func(t *testing.T) { testSitesTokens(t, newStore(t)) })
 }
 
 var t0 = time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
@@ -280,5 +282,70 @@ func testRotation(t *testing.T, s store.Store) {
 	}
 	if _, err := s.SetNextSecret(ctx, "x", nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing host: %v", err)
+	}
+}
+
+func testSitesTokens(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	a, err := st.CreateSite(ctx, "a", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := st.CreateSite(ctx, "b", now)
+	if _, err := st.CreateSite(ctx, "a", now); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("duplicate site: %v", err)
+	}
+	if err := st.RenameSite(ctx, a.ID, "b"); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("rename to taken name: %v", err)
+	}
+	if err := st.RenameSite(ctx, 999, "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("rename missing: %v", err)
+	}
+	if err := st.RenameSite(ctx, a.ID, "Familjen"); err != nil {
+		t.Fatal(err)
+	}
+	sites, _ := st.ListSites(ctx)
+	names := map[int64]string{}
+	for _, s := range sites {
+		names[s.ID] = s.Name
+	}
+	if names[a.ID] != "Familjen" || names[b.ID] != "b" {
+		t.Fatalf("sites = %+v", sites)
+	}
+
+	for i, h := range [][]byte{[]byte("t1"), []byte("t2"), []byte("old"), []byte("used")} {
+		exp := now.Add(time.Hour)
+		if string(h) == "old" {
+			exp = now.Add(-time.Minute)
+		}
+		if err := st.CreateEnrollToken(ctx, a.ID, h, exp, now.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.Enroll(ctx, []byte("used"), store.Host{ID: "h_x", Hostname: "x", Kind: "linux", Secret: []byte("s")}, now); err != nil {
+		t.Fatal(err)
+	}
+	toks, err := st.ListEnrollTokens(ctx, a.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toks) != 2 || toks[0].ID != hex.EncodeToString([]byte("t2")) || toks[1].ID != hex.EncodeToString([]byte("t1")) || !toks[0].ExpiresAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("tokens = %+v", toks)
+	}
+	if other, _ := st.ListEnrollTokens(ctx, b.ID, now); len(other) != 0 {
+		t.Fatalf("site b tokens = %+v", other)
+	}
+	if err := st.DeleteEnrollToken(ctx, b.ID, []byte("t1")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("delete via wrong site: %v", err)
+	}
+	if err := st.DeleteEnrollToken(ctx, a.ID, []byte("used")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("delete used token: %v", err)
+	}
+	if err := st.DeleteEnrollToken(ctx, a.ID, []byte("t1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Enroll(ctx, []byte("t1"), store.Host{ID: "h_y", Hostname: "y", Kind: "linux", Secret: []byte("s")}, now); !errors.Is(err, store.ErrTokenInvalid) {
+		t.Fatalf("deleted token still enrolls: %v", err)
 	}
 }

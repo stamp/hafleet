@@ -10,7 +10,7 @@
   {{range .Open}}
     <li class="{{level (lvl .Alert.Level)}}">
       {{template "dot" (lvl .Alert.Level)}}<strong>{{.Alert.Title}}</strong>
-      <br><a href="/hosts/{{.Host.ID}}">{{.Host.Hostname}}</a> <span class="muted">· {{.Host.SiteName}} · open {{since $now .Alert.OpenedAt}}</span>
+      <br><a href="/hosts/{{.Host.ID}}">{{.Host.SiteName}}</a> <span class="muted">· {{.Host.Hostname}} · open {{since $now .Alert.OpenedAt}}</span>
       {{with .Alert.Detail}}<br><span class="muted small">{{.}}</span>{{end}}
       <div class="alert-meta">{{template "alertactions" (dict "Alert" .Alert "Now" $now "Back" "/alerts")}}</div>
     </li>
@@ -27,7 +27,7 @@
     <tbody>
     {{range .}}<tr>
       <td>{{template "dot" (lvl .Alert.Level)}}{{.Alert.Title}}</td>
-      <td><a href="/hosts/{{.Host.ID}}">{{.Host.Hostname}}</a></td>
+      <td><a href="/hosts/{{.Host.ID}}">{{.Host.SiteName}}</a> <span class="sub">{{.Host.Hostname}}</span></td>
       <td>{{ts (ptr .Alert.OpenedAt)}}</td>
       <td>{{ts .Alert.ClosedAt}}</td>
     </tr>{{end}}

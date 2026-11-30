@@ -162,6 +162,7 @@ func serve(cfg config, log *slog.Logger) error {
 	srv := server.New(st, server.Config{
 		AdminToken: cfg.adminToken, Interval: cfg.interval, InsecureCookies: cfg.insecureCookies,
 		TrustedProxies: cfg.trustedProxies, Registries: cfg.registries,
+		AgentURL: os.Getenv("HAFLEET_AGENT_URL"),
 		Notifier: notifier, Alerts: alertCfg,
 		DisableRegistry: os.Getenv("HAFLEET_REGISTRY_CHECK") == "off",
 		DTrack:          dtrackFromEnv(),

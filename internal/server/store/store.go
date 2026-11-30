@@ -19,6 +19,18 @@ type Site struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// EnrollToken describes an unused, unexpired enrollment token. The token
+// itself is never stored; ID is the hex SHA-256 of it.
+type EnrollToken struct {
+	ID        string    `json:"id"`
+	SiteID    int64     `json:"site_id"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// ErrConflict is returned when a name is already taken.
+var ErrConflict = errors.New("name already in use")
+
 // Host is a machine running an agent.
 type Host struct {
 	ID           string    `json:"id"`
@@ -74,9 +86,15 @@ type AlertFilter struct {
 type Store interface {
 	CreateSite(ctx context.Context, name string, now time.Time) (Site, error)
 	ListSites(ctx context.Context) ([]Site, error)
+	// RenameSite returns ErrNotFound or ErrConflict.
+	RenameSite(ctx context.Context, id int64, name string) error
 
 	// CreateEnrollToken stores the hash of a one-time enrollment token.
 	CreateEnrollToken(ctx context.Context, siteID int64, tokenHash []byte, expires, now time.Time) error
+	// ListEnrollTokens returns a site's unused tokens that have not expired.
+	ListEnrollTokens(ctx context.Context, siteID int64, now time.Time) ([]EnrollToken, error)
+	// DeleteEnrollToken removes an unused token; ErrNotFound if there is none.
+	DeleteEnrollToken(ctx context.Context, siteID int64, tokenHash []byte) error
 	// Enroll consumes a token and creates the host in one transaction.
 	// It returns ErrTokenInvalid if the token is unknown, used or expired.
 	Enroll(ctx context.Context, tokenHash []byte, h Host, now time.Time) (Host, error)

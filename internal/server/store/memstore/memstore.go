@@ -4,6 +4,7 @@ package memstore
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"sort"
 	"sync"
@@ -15,6 +16,7 @@ import (
 type token struct {
 	hash    []byte
 	siteID  int64
+	created time.Time
 	expires time.Time
 	used    bool
 }
@@ -47,6 +49,11 @@ func New() *Store {
 func (s *Store) CreateSite(_ context.Context, name string, now time.Time) (store.Site, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, o := range s.sites {
+		if o.Name == name {
+			return store.Site{}, store.ErrConflict
+		}
+	}
 	s.nextID++
 	site := store.Site{ID: s.nextID, Name: name, CreatedAt: now}
 	s.sites[site.ID] = site
@@ -64,14 +71,56 @@ func (s *Store) ListSites(context.Context) ([]store.Site, error) {
 	return out, nil
 }
 
-func (s *Store) CreateEnrollToken(_ context.Context, siteID int64, hash []byte, expires, _ time.Time) error {
+func (s *Store) CreateEnrollToken(_ context.Context, siteID int64, hash []byte, expires, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.sites[siteID]; !ok {
 		return store.ErrNotFound
 	}
-	s.tokens = append(s.tokens, &token{hash: hash, siteID: siteID, expires: expires})
+	s.tokens = append(s.tokens, &token{hash: hash, siteID: siteID, created: now, expires: expires})
 	return nil
+}
+
+func (s *Store) RenameSite(_ context.Context, id int64, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	site, ok := s.sites[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	for _, o := range s.sites {
+		if o.ID != id && o.Name == name {
+			return store.ErrConflict
+		}
+	}
+	site.Name = name
+	s.sites[id] = site
+	return nil
+}
+
+func (s *Store) ListEnrollTokens(_ context.Context, siteID int64, now time.Time) ([]store.EnrollToken, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.EnrollToken
+	for _, t := range s.tokens {
+		if t.siteID == siteID && !t.used && now.Before(t.expires) {
+			out = append(out, store.EnrollToken{ID: hex.EncodeToString(t.hash), SiteID: siteID, CreatedAt: t.created, ExpiresAt: t.expires})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *Store) DeleteEnrollToken(_ context.Context, siteID int64, hash []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.tokens {
+		if t.siteID == siteID && !t.used && bytes.Equal(t.hash, hash) {
+			s.tokens = append(s.tokens[:i], s.tokens[i+1:]...)
+			return nil
+		}
+	}
+	return store.ErrNotFound
 }
 
 func (s *Store) Enroll(_ context.Context, hash []byte, h store.Host, now time.Time) (store.Host, error) {

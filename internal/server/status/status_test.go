@@ -79,7 +79,7 @@ func TestProblems(t *testing.T) {
 		"backup-old:volymer":   Crit,
 		"no-offsite":           Warn,
 		"disk":                 Crit,
-		"collector:containers": Info,
+		"collector:containers": Warn,
 	}
 	for k, lvl := range want {
 		if got[k] != lvl {

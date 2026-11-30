@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -116,6 +117,9 @@ func fromTS(n int64) time.Time {
 func (s *Store) CreateSite(ctx context.Context, name string, now time.Time) (store.Site, error) {
 	res, err := s.db.ExecContext(ctx, "INSERT INTO sites (name, created_at) VALUES (?, ?)", name, ts(now))
 	if err != nil {
+		if isUnique(err) {
+			return store.Site{}, store.ErrConflict
+		}
 		return store.Site{}, fmt.Errorf("create site: %w", err)
 	}
 	id, err := res.LastInsertId()
@@ -142,6 +146,58 @@ func (s *Store) ListSites(ctx context.Context) ([]store.Site, error) {
 		out = append(out, site)
 	}
 	return out, rows.Err()
+}
+
+// isUnique reports whether err is a UNIQUE constraint violation.
+func isUnique(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+func (s *Store) RenameSite(ctx context.Context, id int64, name string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE sites SET name = ? WHERE id = ?", name, id)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListEnrollTokens(ctx context.Context, siteID int64, now time.Time) ([]store.EnrollToken, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT token_hash, created_at, expires_at FROM enroll_tokens
+		 WHERE site_id = ? AND used_at IS NULL AND expires_at > ?
+		 ORDER BY created_at DESC`, siteID, ts(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.EnrollToken
+	for rows.Next() {
+		var hash []byte
+		var created, expires int64
+		if err := rows.Scan(&hash, &created, &expires); err != nil {
+			return nil, err
+		}
+		out = append(out, store.EnrollToken{ID: hex.EncodeToString(hash), SiteID: siteID, CreatedAt: fromTS(created), ExpiresAt: fromTS(expires)})
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteEnrollToken(ctx context.Context, siteID int64, hash []byte) error {
+	res, err := s.db.ExecContext(ctx,
+		"DELETE FROM enroll_tokens WHERE site_id = ? AND token_hash = ? AND used_at IS NULL", siteID, hash)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) CreateEnrollToken(ctx context.Context, siteID int64, hash []byte, expires, now time.Time) error {

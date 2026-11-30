@@ -191,7 +191,7 @@ func TestPortalHostActions(t *testing.T) {
 		t.Fatal("rotation not requested")
 	}
 	_, page := get(t, c, srv.URL+"/hosts/"+hostID)
-	if !strings.Contains(page, "rotation requested") || !strings.Contains(page, "Revoke ha-familjen") {
+	if !strings.Contains(page, "rotation requested") || !strings.Contains(page, "Revoke familjen / ha-familjen") {
 		t.Fatal("host page lacks agent section")
 	}
 	resp, _ = c.PostForm(srv.URL+"/hosts/"+hostID+"/revoke", nil)

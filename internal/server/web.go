@@ -112,6 +112,11 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /alerts/{id}/{action}", s.session(s.sameOrigin(s.alertForm)))
 	mux.HandleFunc("POST /hosts/{id}/rotate", s.session(s.sameOrigin(s.hostAction)))
 	mux.HandleFunc("POST /hosts/{id}/revoke", s.session(s.sameOrigin(s.hostAction)))
+	mux.HandleFunc("GET /sites", s.session(s.sitesPage))
+	mux.HandleFunc("POST /sites", s.session(s.sameOrigin(s.siteCreateForm)))
+	mux.HandleFunc("POST /sites/{id}/rename", s.session(s.sameOrigin(s.siteRenameForm)))
+	mux.HandleFunc("POST /sites/{id}/tokens", s.session(s.sameOrigin(s.siteTokenForm)))
+	mux.HandleFunc("POST /sites/{id}/tokens/{tid}/delete", s.session(s.sameOrigin(s.siteTokenDeleteForm)))
 }
 
 // --- sessions --------------------------------------------------------------

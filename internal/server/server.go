@@ -46,6 +46,9 @@ const (
 type Config struct {
 	AdminToken string
 	Interval   time.Duration
+	// AgentURL is the address agents use (shown with new enrollment
+	// tokens); defaults to the public URL.
+	AgentURL string
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For header
 	// is believed when finding the client address (logs, login limits).
 	TrustedProxies []netip.Prefix
@@ -136,7 +139,10 @@ func (s *Server) Handler() http.Handler {
 	// Admin API.
 	mux.HandleFunc("GET /api/v1/sites", s.admin(s.listSites))
 	mux.HandleFunc("POST /api/v1/sites", s.admin(s.createSite))
+	mux.HandleFunc("PATCH /api/v1/sites/{id}", s.admin(s.renameSite))
+	mux.HandleFunc("GET /api/v1/sites/{id}/enroll-tokens", s.admin(s.listTokens))
 	mux.HandleFunc("POST /api/v1/sites/{id}/enroll-tokens", s.admin(s.createToken))
+	mux.HandleFunc("DELETE /api/v1/sites/{id}/enroll-tokens/{tid}", s.admin(s.deleteToken))
 	mux.HandleFunc("GET /api/v1/hosts", s.admin(s.listHosts))
 	mux.HandleFunc("GET /api/v1/hosts/{id}/report", s.admin(s.hostReport))
 	mux.HandleFunc("POST /api/v1/hosts/{id}/revoke", s.admin(s.revokeHost))
@@ -272,6 +278,9 @@ func (s *Server) agentAuth(limit int64, sem chan struct{}, next func(http.Respon
 	}
 }
 
+// admin authenticates the admin API with the bearer token or, so the API can
+// be browsed from a logged-in browser, the portal session cookie. With the
+// cookie, state-changing calls must come from the portal's own origin.
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ip := s.clientIP(r)
@@ -279,15 +288,27 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusTooManyRequests, "too many failed attempts, try again later")
 			return
 		}
-		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || s.cfg.AdminToken == "" ||
-			subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.AdminToken)) != 1 {
-			s.logins.Fail(ip)
-			s.log.Warn("admin API auth failed", "remote", ip)
-			writeError(w, http.StatusUnauthorized, "admin token required")
+		if h := r.Header.Get("Authorization"); h != "" {
+			got, ok := strings.CutPrefix(h, "Bearer ")
+			if !ok || s.cfg.AdminToken == "" ||
+				subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.AdminToken)) != 1 {
+				s.logins.Fail(ip)
+				s.log.Warn("admin API auth failed", "remote", ip)
+				writeError(w, http.StatusUnauthorized, "admin token required")
+				return
+			}
+			next(w, r)
 			return
 		}
-		next(w, r)
+		if s.validSession(r) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && !strictSameOrigin(r) {
+				writeError(w, http.StatusForbidden, "cross-origin request rejected")
+				return
+			}
+			next(w, r)
+			return
+		}
+		writeError(w, http.StatusUnauthorized, "admin token or portal session required")
 	}
 }
 
@@ -428,8 +449,12 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	site, err := s.store.CreateSite(r.Context(), strings.TrimSpace(req.Name), s.now())
-	if err != nil {
+	if errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, site)
