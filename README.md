@@ -27,7 +27,7 @@ separate Tailscale tailnets and customer networks without any VPN.
 
 The server can listen on two ports: `HAFLEET_LISTEN` serves everything,
 and `HAFLEET_AGENT_LISTEN` serves only the agent API (`/api/v1/enroll`,
-`report`, `agent/*`, `sbom`) and `/healthz`. Expose only the agent port to
+`report`, `agent/*`, `sbom`) and `/healthz`. The main port always includes the agent API as well, so if you want everything on the internet you can skip `HAFLEET_AGENT_LISTEN` and run a single listener. Otherwise expose only the agent port to
 the internet and keep the portal internal. The example Caddyfile does
 this: the agent domain proxies to port 8081, while the portal and
 Dependency-Track answer only private networks and Tailscale.

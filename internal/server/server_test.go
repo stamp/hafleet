@@ -363,3 +363,30 @@ func TestAgentHandlerOnlyServesAgentAPI(t *testing.T) {
 		t.Fatalf("enroll on agent listener: %d", resp.StatusCode)
 	}
 }
+
+// The main handler serves the agent API too, so running a single listener
+// (everything on the internet) works without HAFLEET_AGENT_LISTEN.
+func TestMainHandlerAlsoServesAgentAPI(t *testing.T) {
+	s := New(memstore.New(), Config{AdminToken: adminToken}, nil, nil)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+api.PathEnroll, "application/json", strings.NewReader(`{"token":"x","hostname":"h","kind":"linux"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("enroll on main handler: %d, want 401", resp.StatusCode)
+	}
+	for _, p := range []string{"/healthz", "/login"} {
+		resp, err := http.Get(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			t.Errorf("GET %s missing on main handler", p)
+		}
+	}
+}
