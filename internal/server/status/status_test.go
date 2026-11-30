@@ -1,6 +1,7 @@
 package status
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +138,72 @@ func TestAge(t *testing.T) {
 	}
 	if !strings.Contains(Evaluate(healthyLinux(), now, now).Checks[0].Detail, "now") {
 		t.Error("online detail")
+	}
+}
+
+func TestThresholdsMerge(t *testing.T) {
+	th, err := Merge([]byte(`{"offline_crit":"6h","disk_warn_pct":20,"ha_backup_max_age":"2d"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th.OfflineCrit.D() != 6*time.Hour || th.DiskWarnPct != 20 || th.HABackupMaxAge.D() != 48*time.Hour || th.OfflineWarn != Defaults.OfflineWarn {
+		t.Fatalf("merged = %+v", th)
+	}
+	if _, err := Merge([]byte(`{"offline_crit":"soon"}`)); err == nil {
+		t.Fatal("bad duration accepted")
+	}
+	if _, err := Merge([]byte(`{"no_such_field":1}`)); err == nil {
+		t.Fatal("unknown field accepted")
+	}
+	b, _ := json.Marshal(Defaults)
+	if !strings.Contains(string(b), `"offsite_max_age":"7d"`) || !strings.Contains(string(b), `"offline_warn":"45m0s"`) {
+		t.Fatalf("marshal = %s", b)
+	}
+	// Site thresholds change the outcome.
+	r := healthyLinux()
+	h := EvaluateWith(r, now.Add(-3*time.Hour), now, Context{Thresholds: &th})
+	if keys(h, Warn)["offline"] != Warn {
+		t.Fatalf("with 6h crit, 3h silence should be a warning: %v", keys(h, Info))
+	}
+}
+
+func TestHAReleasesAndImages(t *testing.T) {
+	r := healthyLinux()
+	r.Components = append(r.Components,
+		report.Component{Type: report.ComponentHACore, Name: "core", Installed: "2026.7.3"},
+		report.Component{Type: report.ComponentContainer, Name: "z2m", Image: "koenkk/zigbee2mqtt:2", Digest: "sha256:old", Extra: map[string]string{"state": "running", "starts_on_boot": "true"}},
+	)
+	ctx := Context{Releases: Releases{Core: "2026.11.3"}, RemoteDigests: map[string]string{"koenkk/zigbee2mqtt:2": "sha256:new"}}
+	h := EvaluateWith(r, now, now, ctx)
+	got := keys(h, Info)
+	if got["ha-core-behind"] != Warn || got["ha-updates"] != Info || got["image-updates"] != Info {
+		t.Fatalf("checks = %v", got)
+	}
+	if !strings.Contains(h.Updates, "1 HA") {
+		t.Fatalf("summary = %q", h.Updates)
+	}
+}
+
+func TestVersionHelpers(t *testing.T) {
+	if MonthsBehind("2026.9.1", "2026.11.0") != 2 || MonthsBehind("2025.12.4", "2026.2.0") != 2 || MonthsBehind("x", "2026.1.0") != -1 || MonthsBehind("2026.12.0", "2026.11.0") != 0 {
+		t.Fatal("MonthsBehind")
+	}
+	cases := []struct {
+		a, b string
+		want int
+	}{{"2026.9.1", "2026.10.0", -1}, {"2026.11.3", "2026.11.3", 0}, {"2026.12.0b1", "2026.12.0", -1}, {"16.3", "16.10", -1}}
+	for _, c := range cases {
+		if got := CompareDotted(c.a, c.b); got != c.want {
+			t.Errorf("CompareDotted(%q,%q)=%d", c.a, c.b, got)
+		}
+	}
+}
+
+func TestShortList(t *testing.T) {
+	if got := shortList([]string{"a", "b", "c"}, 2); got != "a, b and 1 more" {
+		t.Fatalf("shortList = %q", got)
+	}
+	if got := shortList([]string{"a"}, 2); got != "a" {
+		t.Fatalf("shortList = %q", got)
 	}
 }

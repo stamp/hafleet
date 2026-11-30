@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/stamp/hafleet/internal/agent/hostfs"
+	"github.com/stamp/hafleet/internal/imageref"
 	"github.com/stamp/hafleet/internal/report"
 )
 
@@ -327,20 +328,10 @@ func imageVersion(ref string, labels map[string]string) string {
 	return tagOf(ref)
 }
 
-// splitRef splits an image reference into repository, tag and digest.
-func splitRef(ref string) (repo, tag, digest string) {
-	if i := strings.IndexByte(ref, '@'); i >= 0 {
-		ref, digest = ref[:i], ref[i+1:]
-	}
-	slash := strings.LastIndexByte(ref, '/')
-	if i := strings.LastIndexByte(ref, ':'); i > slash {
-		ref, tag = ref[:i], ref[i+1:]
-	}
-	return ref, tag, digest
-}
+func splitRef(ref string) (repo, tag, digest string) { return imageref.Split(ref) }
 
 func tagOf(ref string) string {
-	_, tag, digest := splitRef(ref)
+	_, tag, digest := imageref.Split(ref)
 	if tag == "" && digest == "" {
 		return "latest"
 	}
@@ -348,21 +339,7 @@ func tagOf(ref string) string {
 }
 
 // normalizeRepo expands short Docker Hub names: nginx -> docker.io/library/nginx.
-func normalizeRepo(ref string) string {
-	repo, _, _ := splitRef(ref)
-	first, rest, found := strings.Cut(repo, "/")
-	switch {
-	case !found:
-		return "docker.io/library/" + repo
-	case first == "localhost" || strings.ContainsAny(first, ".:"):
-		if first == "index.docker.io" {
-			return "docker.io/" + rest
-		}
-		return repo
-	default:
-		return "docker.io/" + repo
-	}
-}
+func normalizeRepo(ref string) string { return imageref.Parse(ref).Name() }
 
 // repoDigest picks the digest of ref's repository from the image's
 // RepoDigests ("repo@sha256:...").

@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,7 +40,10 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 		if t.IsZero() {
 			return "never"
 		}
-		return status.Age(now.Sub(t)) + " ago"
+		if a := status.Age(now.Sub(t)); a != "now" {
+			return a + " ago"
+		}
+		return "just now"
 	},
 	"ts": func(t *time.Time) string {
 		if t == nil || t.IsZero() {
@@ -55,7 +59,19 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 		return t.UTC().Format("2006-01-02 15:04 UTC")
 	},
 	"extra": func(c report.Component, k string) string { return c.Extra[k] },
-	"join":  strings.Join,
+	"lvl":   func(n int) status.Level { return status.Level(n) },
+	"ptr":   func(t time.Time) *time.Time { return &t },
+	"dict": func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	},
+	"silenced": func(a store.Alert, now time.Time) bool {
+		return a.AckedAt != nil || (a.SnoozedUntil != nil && now.Before(*a.SnoozedUntil))
+	},
+	"join": strings.Join,
 }).ParseFS(templateFS, "web/templates/*.html"))
 
 func (s *Server) webRoutes(mux *http.ServeMux) {
@@ -66,6 +82,8 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("GET /{$}", s.session(s.overview))
 	mux.HandleFunc("GET /hosts/{id}", s.session(s.hostPage))
+	mux.HandleFunc("GET /alerts", s.session(s.alertsPage))
+	mux.HandleFunc("POST /alerts/{id}/{action}", s.session(s.sameOrigin(s.alertForm)))
 }
 
 // --- sessions --------------------------------------------------------------
@@ -103,6 +121,25 @@ func (s *Server) session(next http.HandlerFunc) http.HandlerFunc {
 		if !s.validSession(r) {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
+		}
+		next(w, r)
+	}
+}
+
+// sameOrigin rejects form posts from other sites. The SameSite=Lax cookie
+// already keeps cross-site posts unauthenticated; this is a second check.
+func (s *Server) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			origin = r.Header.Get("Referer")
+		}
+		if origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host != r.Host {
+				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
+				return
+			}
 		}
 		next(w, r)
 	}
@@ -153,28 +190,15 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // --- pages -----------------------------------------------------------------
 
 type hostRow struct {
-	Host     store.HostSummary
-	Report   *report.Report
-	Status   status.Host
-	Received time.Time
+	Host       store.HostSummary
+	Report     *report.Report
+	Status     status.Host
+	Received   time.Time
+	Thresholds status.Thresholds
 }
 
 func (s *Server) loadHost(r *http.Request, h store.HostSummary) hostRow {
-	row := hostRow{Host: h}
-	raw, received, err := s.store.LatestReport(r.Context(), h.ID)
-	if err == nil {
-		var rep report.Report
-		if json.Unmarshal(raw, &rep) == nil {
-			row.Report, row.Received = &rep, received
-		}
-	} else if !errors.Is(err, store.ErrNotFound) {
-		s.log.Error("load report", "host", h.ID, "err", err)
-	}
-	row.Status = status.Evaluate(row.Report, row.Received, s.now())
-	if h.Revoked {
-		row.Status.Checks = append(row.Status.Checks, status.Check{Area: status.AreaOnline, Key: "revoked", Level: status.Info, Title: "Host revoked"})
-	}
-	return row
+	return s.evaluate(r.Context(), h)
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
@@ -233,12 +257,69 @@ func (s *Server) hostPage(w http.ResponseWriter, r *http.Request) {
 			groups[c.Type] = append(groups[c.Type], c)
 		}
 	}
+	byKey := map[string]store.Alert{}
+	if open, err := s.store.ListAlerts(r.Context(), store.AlertFilter{HostID: h.ID, OpenOnly: true}); err == nil {
+		for _, a := range open {
+			byKey[a.Key] = a
+		}
+	}
 	var rawJSON string
 	if row.Report != nil {
 		b, _ := json.MarshalIndent(row.Report, "", "  ")
 		rawJSON = string(b)
 	}
 	s.render(w, "host.html", map[string]any{
-		"Row": row, "Now": s.now(), "Version": version.Version, "Groups": groups, "Raw": rawJSON,
+		"Row": row, "Now": s.now(), "Version": version.Version, "Groups": groups, "Raw": rawJSON, "Alerts": byKey,
 	})
+}
+
+type alertRow struct {
+	Alert store.Alert
+	Host  store.HostSummary
+}
+
+func (s *Server) alertsPage(w http.ResponseWriter, r *http.Request) {
+	hosts, err := s.store.ListHosts(r.Context())
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	byID := map[string]store.HostSummary{}
+	for _, h := range hosts {
+		byID[h.ID] = h
+	}
+	list, err := s.store.ListAlerts(r.Context(), store.AlertFilter{ClosedSince: s.now().Add(-7 * 24 * time.Hour), Limit: 500})
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	var open, closed []alertRow
+	for _, a := range list {
+		row := alertRow{Alert: a, Host: byID[a.HostID]}
+		if a.ClosedAt == nil {
+			open = append(open, row)
+		} else {
+			closed = append(closed, row)
+		}
+	}
+	sort.SliceStable(open, func(i, j int) bool { return open[i].Alert.Level > open[j].Alert.Level })
+	s.render(w, "alerts.html", map[string]any{"Open": open, "Closed": closed, "Now": s.now(), "Version": version.Version})
+}
+
+func (s *Server) alertForm(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid alert id", http.StatusBadRequest)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallBody)
+	if _, code, err := s.doAlertAction(r, id, r.PathValue("action"), r.PostFormValue("d")); err != nil {
+		http.Error(w, err.Error(), code)
+		return
+	}
+	back := r.PostFormValue("back")
+	if !strings.HasPrefix(back, "/") || strings.HasPrefix(back, "//") {
+		back = "/alerts"
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }

@@ -1,0 +1,38 @@
+{{template "head" "Alerts"}}
+{{$now := .Now}}
+<h1>Alerts</h1>
+{{if not .Open}}
+<div class="card"><p>No open alerts.</p></div>
+{{else}}
+<section class="card">
+  <h2>Open ({{len .Open}})</h2>
+  <ul class="problems">
+  {{range .Open}}
+    <li class="{{level (lvl .Alert.Level)}}">
+      {{template "dot" (lvl .Alert.Level)}}<strong>{{.Alert.Title}}</strong>
+      <br><a href="/hosts/{{.Host.ID}}">{{.Host.Hostname}}</a> <span class="muted">· {{.Host.SiteName}} · open {{since $now .Alert.OpenedAt}}</span>
+      {{with .Alert.Detail}}<br><span class="muted small">{{.}}</span>{{end}}
+      <div class="alert-meta">{{template "alertactions" (dict "Alert" .Alert "Now" $now "Back" "/alerts")}}</div>
+    </li>
+  {{end}}
+  </ul>
+</section>
+{{end}}
+
+{{with .Closed}}
+<section class="card">
+  <h2>Closed in the last 7 days</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Alert</th><th>Host</th><th>Open</th><th>Closed</th></tr></thead>
+    <tbody>
+    {{range .}}<tr>
+      <td>{{template "dot" (lvl .Alert.Level)}}{{.Alert.Title}}</td>
+      <td><a href="/hosts/{{.Host.ID}}">{{.Host.Hostname}}</a></td>
+      <td>{{ts (ptr .Alert.OpenedAt)}}</td>
+      <td>{{ts .Alert.ClosedAt}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+{{template "foot" .Version}}

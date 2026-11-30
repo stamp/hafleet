@@ -12,7 +12,9 @@
 <section class="card">
   <h2>Needs attention</h2>
   <ul class="problems">
-  {{range .}}<li class="{{level .Level}}">{{template "dot" .Level}}<strong>{{.Title}}</strong>{{with .Detail}}<br><span class="muted">{{.}}</span>{{end}}</li>{{end}}
+  {{range .}}<li class="{{level .Level}}">{{template "dot" .Level}}<strong>{{.Title}}</strong>{{with .Detail}}<br><span class="muted">{{.}}</span>{{end}}
+    {{$a := index $.Alerts .Key}}{{if $a.ID}}<div class="alert-meta"><span class="muted small">Alert open since {{ts (ptr $a.OpenedAt)}}</span>{{template "alertactions" (dict "Alert" $a "Now" $.Now "Back" (printf "/hosts/%s" $.Row.Host.ID))}}</div>{{end}}
+  </li>{{end}}
   </ul>
 </section>
 {{end}}

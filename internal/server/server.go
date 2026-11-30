@@ -13,11 +13,14 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/stamp/hafleet/internal/api"
 	"github.com/stamp/hafleet/internal/auth"
 	"github.com/stamp/hafleet/internal/report"
+	"github.com/stamp/hafleet/internal/server/alerts"
+	"github.com/stamp/hafleet/internal/server/notify"
 	"github.com/stamp/hafleet/internal/server/store"
 	"github.com/stamp/hafleet/internal/version"
 )
@@ -38,14 +41,27 @@ type Config struct {
 	// InsecureCookies drops the Secure flag from the portal session cookie,
 	// for running the portal over plain HTTP (local testing only).
 	InsecureCookies bool
+
+	// Notifier receives alert notifications; nil disables them.
+	Notifier notify.Notifier
+	// Alerts configures links and the daily digest.
+	Alerts alerts.Config
+	// ReleaseURL overrides the Home Assistant release feed (tests).
+	ReleaseURL string
+	// HTTP is used for the release feed and registry lookups.
+	HTTP *http.Client
+	// DisableRegistry turns off registry digest lookups.
+	DisableRegistry bool
 }
 
 // Server serves the agent and admin API.
 type Server struct {
-	store store.Store
-	cfg   Config
-	log   *slog.Logger
-	now   func() time.Time
+	store  store.Store
+	cfg    Config
+	log    *slog.Logger
+	now    func() time.Time
+	alerts *alerts.Engine
+	syncMu sync.Mutex // serialises alert syncs
 }
 
 // New returns a Server. now may be nil (time.Now).
@@ -59,7 +75,8 @@ func New(st store.Store, cfg Config, log *slog.Logger, now func() time.Time) *Se
 	if cfg.Interval <= 0 {
 		cfg.Interval = DefaultInterval
 	}
-	return &Server{store: st, cfg: cfg, log: log, now: now}
+	return &Server{store: st, cfg: cfg, log: log, now: now,
+		alerts: alerts.New(st, cfg.Notifier, cfg.Alerts, log, now)}
 }
 
 // Handler returns the HTTP handler with all routes.
@@ -80,6 +97,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/hosts", s.admin(s.listHosts))
 	mux.HandleFunc("GET /api/v1/hosts/{id}/report", s.admin(s.hostReport))
 	mux.HandleFunc("POST /api/v1/hosts/{id}/revoke", s.admin(s.revokeHost))
+	mux.HandleFunc("GET /api/v1/sites/{id}/settings", s.admin(s.getSiteSettings))
+	mux.HandleFunc("PUT /api/v1/sites/{id}/settings", s.admin(s.putSiteSettings))
+	mux.HandleFunc("GET /api/v1/alerts", s.admin(s.listAlerts))
+	mux.HandleFunc("POST /api/v1/alerts/{id}/{action}", s.admin(s.alertAction))
+	mux.HandleFunc("POST /api/v1/notify/test", s.admin(s.notifyTest))
 
 	// Portal.
 	s.webRoutes(mux)
@@ -248,6 +270,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, host store.Host,
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+	go s.syncHostByID(host.ID)
 }
 
 func (s *Server) agentConfig(w http.ResponseWriter, _ *http.Request, _ store.Host, _ []byte) {

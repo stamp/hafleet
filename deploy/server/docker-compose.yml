@@ -17,8 +17,20 @@ services:
     restart: unless-stopped
     environment:
       HAFLEET_ADMIN_TOKEN: ${HAFLEET_ADMIN_TOKEN}
+      HAFLEET_PUBLIC_URL: https://${HAFLEET_DOMAIN}
       HAFLEET_DATABASE_PATH: /data/hafleet.db
       HAFLEET_BACKUP_KEEP: "14"
+      HAFLEET_TIMEZONE: Europe/Stockholm
+      HAFLEET_DIGEST_TIME: "07:00"
+      # Notification channels; leave empty to disable.
+      HAFLEET_NTFY_URL: ${NTFY_URL:-}
+      HAFLEET_NTFY_TOKEN: ${NTFY_TOKEN:-}
+      HAFLEET_MQTT_URL: ${MQTT_URL:-}
+      HAFLEET_SMTP_HOST: ${SMTP_HOST:-}
+      HAFLEET_SMTP_USERNAME: ${SMTP_USERNAME:-}
+      HAFLEET_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      HAFLEET_EMAIL_FROM: ${EMAIL_FROM:-}
+      HAFLEET_EMAIL_TO: ${EMAIL_TO:-}
       # Used from milestone M4 (vulnerabilities):
       HAFLEET_DTRACK_URL: http://dtrack-api:8080
       HAFLEET_DTRACK_API_KEY: ${DTRACK_API_KEY}

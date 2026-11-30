@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the distroless image has no zoneinfo
 
 	"github.com/stamp/hafleet/internal/server"
 	"github.com/stamp/hafleet/internal/server/store/sqlstore"
@@ -123,7 +124,24 @@ func serve(cfg config, log *slog.Logger) error {
 	}
 	defer st.Close()
 
-	srv := server.New(st, server.Config{AdminToken: cfg.adminToken, Interval: cfg.interval, InsecureCookies: cfg.insecureCookies}, log, nil)
+	notifier, channels, err := notifiersFromEnv()
+	if err != nil {
+		return err
+	}
+	alertCfg, err := alertConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	if alertCfg.PublicURL == "" {
+		log.Warn("HAFLEET_PUBLIC_URL is not set; notifications will have no links")
+	}
+	srv := server.New(st, server.Config{
+		AdminToken: cfg.adminToken, Interval: cfg.interval, InsecureCookies: cfg.insecureCookies,
+		Notifier: notifier, Alerts: alertCfg,
+		DisableRegistry: os.Getenv("HAFLEET_REGISTRY_CHECK") == "off",
+	}, log, nil)
+	log.Info("notifications", "channels", channels, "digest", alertCfg.Digest, "timezone", alertCfg.Location.String())
+	go srv.RunBackground(ctx)
 	httpSrv := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           srv.Handler(),

@@ -38,6 +38,33 @@ type HostSummary struct {
 	SiteName string `json:"site_name"`
 }
 
+// Alert is an open or closed problem on a host, from a status check.
+type Alert struct {
+	ID           int64      `json:"id"`
+	HostID       string     `json:"host_id"`
+	Key          string     `json:"key"`
+	Area         string     `json:"area"`
+	Level        int        `json:"level"`
+	Title        string     `json:"title"`
+	Detail       string     `json:"detail"`
+	OpenedAt     time.Time  `json:"opened_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	ClosedAt     *time.Time `json:"closed_at,omitempty"`
+	AckedAt      *time.Time `json:"acked_at,omitempty"`
+	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
+	// NotifiedLevel is the highest level a notification was sent for.
+	NotifiedLevel int        `json:"notified_level"`
+	NotifiedAt    *time.Time `json:"notified_at,omitempty"`
+}
+
+// AlertFilter selects alerts. Zero values match everything.
+type AlertFilter struct {
+	HostID      string
+	OpenOnly    bool
+	ClosedSince time.Time // include closed alerts closed after this time
+	Limit       int
+}
+
 // Store is implemented by the SQLite store and the in-memory test store.
 type Store interface {
 	CreateSite(ctx context.Context, name string, now time.Time) (Site, error)
@@ -60,6 +87,22 @@ type Store interface {
 	// PruneReports deletes reports older than cutoff, always keeping the
 	// latest report per host.
 	PruneReports(ctx context.Context, cutoff time.Time) (int64, error)
+
+	// SiteSettings returns the site's threshold overrides (JSON), or nil.
+	SiteSettings(ctx context.Context, siteID int64) ([]byte, error)
+	SetSiteSettings(ctx context.Context, siteID int64, settings []byte, now time.Time) error
+
+	// SaveAlert inserts an alert (ID 0) or updates it, returning it.
+	SaveAlert(ctx context.Context, a Alert) (Alert, error)
+	GetAlert(ctx context.Context, id int64) (Alert, error)
+	// ListAlerts returns open alerts, plus closed ones if ClosedSince is
+	// set, newest first.
+	ListAlerts(ctx context.Context, f AlertFilter) ([]Alert, error)
+
+	// GetKV and SetKV keep small pieces of server state (release feed,
+	// registry cache, last digest).
+	GetKV(ctx context.Context, key string) ([]byte, error)
+	SetKV(ctx context.Context, key string, value []byte, now time.Time) error
 
 	// Backup writes a consistent copy of the database to path.
 	Backup(ctx context.Context, path string) error
