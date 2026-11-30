@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stamp/hafleet/internal/auth"
 	"github.com/stamp/hafleet/internal/report"
 	"github.com/stamp/hafleet/internal/server/alerts"
 	"github.com/stamp/hafleet/internal/server/notify"
@@ -278,4 +280,17 @@ func TestRefreshJobs(t *testing.T) {
 	if !keys["image-updates"] || !keys["ha-core-behind"] || !keys["ha-updates"] {
 		t.Fatalf("checks = %+v", row.Status.Checks)
 	}
+}
+
+// signedPost sends a request signed as host id (secret "s" from host()).
+func signedPost(t *testing.T, f *fleetEnv, path, id string, body []byte) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest("POST", f.srv.URL+path, bytes.NewReader(body))
+	auth.Sign(req, id, []byte("s"), body, f.now)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp
 }

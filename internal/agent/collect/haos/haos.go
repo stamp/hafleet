@@ -69,6 +69,7 @@ type versionInfo struct {
 	Version         string `json:"version"`
 	VersionLatest   string `json:"version_latest"`
 	UpdateAvailable bool   `json:"update_available"`
+	Image           string `json:"image"` // Core and Supervisor container images
 }
 
 type hostInfo struct {
@@ -145,9 +146,13 @@ func (c Collector) Collect(ctx context.Context, r *report.Report) error {
 	} {
 		var vi versionInfo
 		if try(c.get(ctx, v.path, &vi)) {
-			r.Components = append(r.Components, report.Component{
+			comp := report.Component{
 				Type: v.typ, Name: v.name, Installed: vi.Version, Latest: vi.VersionLatest, UpdateAvailable: vi.UpdateAvailable,
-			})
+			}
+			if vi.Image != "" && vi.Version != "" && v.typ != report.ComponentOS {
+				comp.Image = vi.Image + ":" + vi.Version // scanned for vulnerabilities on the server
+			}
+			r.Components = append(r.Components, comp)
 			if v.typ == report.ComponentOS {
 				r.Host.OSVersion = vi.Version
 			}

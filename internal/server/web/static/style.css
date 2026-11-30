@@ -74,3 +74,9 @@ nav a:not(.brand) { color: var(--muted); font-size: 14px; }
 .small-btn { font-size: 13px; padding: 4px 10px; border-radius: 6px; }
 .small-btn.ghost { background: none; color: var(--accent); border: 1px solid var(--line); }
 .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--line); color: var(--muted); }
+
+.sev { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; color: #fff; background: var(--info); }
+.sev.crit { background: var(--crit); } .sev.warn { background: var(--warn); }
+code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+.nowrap { white-space: nowrap; }
+@media (max-width: 480px) { nav { gap: 10px; } nav a:not(.brand) { font-size: 13px; } }

@@ -16,6 +16,7 @@ linters:
         - (io.Closer).Close
         - (net.Conn).Close
         - (*net/smtp.Client).Close
+        - (*github.com/stamp/hafleet/internal/ws.Conn).Close
         - (*os.File).Close
         - os.Remove
         - (*database/sql.DB).Close

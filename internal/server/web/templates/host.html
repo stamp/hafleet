@@ -57,7 +57,7 @@
 {{end}}{{end}}
 
 {{with $.Groups}}
-{{if or (index . "ha-core") (index . "ha-supervisor") (index . "ha-app") (index . "os")}}
+{{if or (index . "ha-core") (index . "ha-supervisor") (index . "ha-app") (index . "ha-update-entity") (index . "os")}}
 <section class="card">
   <h2>Versions</h2>
   <div class="scroll"><table>
@@ -69,6 +69,7 @@
     {{range index . "ha-core"}}<tr><td>Home Assistant Core</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
     {{range index . "ha-supervisor"}}<tr><td>Supervisor</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
     {{range index . "ha-app"}}<tr><td>{{or (extra . "title") .Name}}</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
+    {{range index . "ha-update-entity"}}<tr><td>{{or (extra . "title") .Name}}<span class="sub mono">{{.Name}}</span></td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}{{with extra . "skipped"}} <span class="muted small">(skipped)</span>{{end}}</td></tr>{{end}}
     </tbody>
   </table></div>
 </section>
@@ -90,6 +91,23 @@
   </table></div>
 </section>
 {{end}}
+{{end}}
+
+{{with $.Row.Vulns}}
+<section class="card">
+  <h2>Vulnerabilities ({{len .}})</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Vulnerability</th><th>Component</th></tr></thead>
+    <tbody>
+    {{range $i, $v := .}}{{if lt $i 100}}<tr>
+      <td class="nowrap"><a href="{{vulnurl $v.ID}}" rel="noopener" target="_blank">{{$v.ID}}</a><br>
+        <span class="sev {{sevclass $v.Severity}}">{{$v.Severity}}</span>{{if $v.CVSS}} <span class="muted small">{{printf "%.1f" $v.CVSS}}</span>{{end}}</td>
+      <td>{{$v.Component}} <span class="muted">{{$v.Version}}</span><span class="sub mono">{{$v.Where}}</span></td>
+    </tr>{{end}}{{end}}
+    </tbody>
+  </table></div>
+  {{if gt (len .) 100}}<p class="muted small">Showing the 100 most severe.</p>{{end}}
+</section>
 {{end}}
 
 <section class="card">

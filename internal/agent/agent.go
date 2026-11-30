@@ -3,11 +3,15 @@
 package agent
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -25,7 +29,10 @@ type Config struct {
 	Collectors  []collect.Collector
 	// Interval overrides the server-provided interval when > 0.
 	Interval time.Duration
-	Log      *slog.Logger
+	// SBOM produces a CycloneDX JSON SBOM of the host; nil disables host
+	// SBOMs. It runs at most daily, and only when the server asks for it.
+	SBOM func(ctx context.Context) ([]byte, error)
+	Log  *slog.Logger
 }
 
 const (
@@ -120,12 +127,14 @@ func (a *Agent) RunOnce(ctx context.Context) (time.Duration, error) {
 	}
 
 	interval := a.cfg.Interval
+	serverCfg, cfgErr := a.client.Config(ctx, a.state)
+	if cfgErr != nil {
+		a.log.Warn("fetch config", "err", cfgErr)
+	}
 	if interval <= 0 {
 		interval = defaultInterval
-		if cfg, err := a.client.Config(ctx, a.state); err != nil {
-			a.log.Warn("fetch config", "err", err)
-		} else if cfg.IntervalSeconds > 0 {
-			interval = time.Duration(cfg.IntervalSeconds) * time.Second
+		if cfgErr == nil && serverCfg.IntervalSeconds > 0 {
+			interval = time.Duration(serverCfg.IntervalSeconds) * time.Second
 		}
 	}
 	interval = max(interval, minInterval)
@@ -134,7 +143,56 @@ func (a *Agent) RunOnce(ctx context.Context) (time.Duration, error) {
 		return interval, fmt.Errorf("send report: %w", err)
 	}
 	a.log.Info("report sent", "components", len(r.Components), "errors", len(r.Errors), "next_in", interval.String())
+
+	if cfgErr == nil && serverCfg.SBOMEnabled && a.cfg.SBOM != nil && a.sbomDue() {
+		if err := a.sendSBOM(ctx); err != nil {
+			a.log.Error("host sbom", "err", err)
+		}
+	}
 	return interval, nil
+}
+
+// SBOMEvery is how often the host SBOM is regenerated.
+const SBOMEvery = 24 * time.Hour
+
+const sbomStamp = "sbom-sent"
+
+func (a *Agent) sbomDue() bool {
+	info, err := os.Stat(filepath.Join(a.cfg.StateDir, sbomStamp))
+	return err != nil || time.Since(info.ModTime()) >= SBOMEvery
+}
+
+func (a *Agent) sendSBOM(ctx context.Context) error {
+	start := time.Now()
+	bom, err := a.cfg.SBOM(ctx)
+	if err != nil {
+		// Do not retry a failing scan every interval; try again tomorrow.
+		_ = touch(filepath.Join(a.cfg.StateDir, sbomStamp))
+		return fmt.Errorf("generate: %w", err)
+	}
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	if _, err := zw.Write(bom); err != nil {
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	if err := a.client.SBOM(ctx, a.state, gz.Bytes()); err != nil {
+		return fmt.Errorf("upload: %w", err)
+	}
+	a.log.Info("host sbom sent", "bytes", len(bom), "compressed", gz.Len(), "took", time.Since(start).Round(time.Second).String())
+	return touch(filepath.Join(a.cfg.StateDir, sbomStamp))
+}
+
+func touch(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	f.Close()
+	now := time.Now()
+	return os.Chtimes(path, now, now)
 }
 
 // Run loops until ctx is cancelled.

@@ -23,6 +23,9 @@ services:
       HAFLEET_SERVER: ${HAFLEET_SERVER}
       HAFLEET_ENROLL_TOKEN: ${ENROLL_TOKEN} # only used on first start
       DOCKER_HOST: tcp://socket-proxy:2375
+      # Optional, for Home Assistant Container: base URL and a long-lived token.
+      HAFLEET_HA_URL: ${HA_URL:-}
+      HAFLEET_HA_TOKEN: ${HA_TOKEN:-}
     volumes:
       - /:/host:ro
       - agent-state:/var/lib/hafleet-agent # host id and secret

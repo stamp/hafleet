@@ -58,5 +58,22 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           push: false
+          load: true
+          tags: hafleet-ci:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Smoke test syft in the agent image
+        if: matrix.dockerfile == 'build/agent.Dockerfile'
+        run: |
+          # The same exclude flags the agent passes for host SBOMs.
+          docker run --rm --entrypoint sh hafleet-ci:test -c '
+            set -e
+            hafleet-agent -version
+            syft version
+            syft dir:/ -q -o cyclonedx-json \
+              --exclude "./proc/**" --exclude "./sys/**" --exclude "./dev/**" --exclude "./var/cache/**" > /tmp/sbom.json
+            grep -q "\"bomFormat\": *\"CycloneDX\"" /tmp/sbom.json
+            grep -q "apk-tools" /tmp/sbom.json'
+      - name: Smoke test syft in the server image
+        if: matrix.dockerfile == 'build/server.Dockerfile'
+        run: docker run --rm --entrypoint /usr/local/bin/syft hafleet-ci:test version

@@ -25,6 +25,7 @@ import (
 	"github.com/stamp/hafleet/internal/agent/collect/apt"
 	"github.com/stamp/hafleet/internal/agent/collect/backupfiles"
 	"github.com/stamp/hafleet/internal/agent/collect/containers"
+	"github.com/stamp/hafleet/internal/agent/collect/hacore"
 	"github.com/stamp/hafleet/internal/agent/collect/haos"
 	"github.com/stamp/hafleet/internal/agent/collect/hostinfo"
 	"github.com/stamp/hafleet/internal/agent/hostfs"
@@ -88,6 +89,15 @@ func run(mode string, once, dump bool) error {
 			containers.Collector{Host: env("DOCKER_HOST", containers.DefaultHost), FS: hfs},
 			backupfiles.Collector{FS: hfs, Dir: env("HAFLEET_BACKUP_STATUS_DIR", backupfiles.DefaultDir)},
 		}
+		if os.Getenv("HAFLEET_HOST_SBOM") != "off" {
+			cfg.SBOM = agent.SyftHostSBOM(env("HAFLEET_SYFT", "syft"), root)
+		}
+		// Home Assistant Container: Core is reached with a long-lived token.
+		if haURL, haToken := os.Getenv("HAFLEET_HA_URL"), os.Getenv("HAFLEET_HA_TOKEN"); haURL != "" && haToken != "" {
+			cfg.Collectors = append(cfg.Collectors, hacore.Collector{URL: hacore.WSURL(haURL), Token: haToken})
+		} else if haURL != "" {
+			return errors.New("HAFLEET_HA_URL is set but HAFLEET_HA_TOKEN is empty")
+		}
 
 	case report.KindHAOS:
 		opts, err := readHAOSOptions(env("HAFLEET_OPTIONS_FILE", "/data/options.json"))
@@ -108,6 +118,9 @@ func run(mode string, once, dump bool) error {
 		}
 		cfg.Collectors = []collect.Collector{
 			haos.Collector{URL: env("HAFLEET_SUPERVISOR_URL", haos.DefaultURL), Token: token},
+			// Runs after the Supervisor collector so its backup data replaces
+			// the plain Supervisor backup list.
+			hacore.Collector{URL: env("HAFLEET_HA_WS_URL", hacore.SupervisorURL), Token: token},
 		}
 
 	default:

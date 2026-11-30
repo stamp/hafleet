@@ -38,7 +38,7 @@ func NewClient(baseURL string) *Client {
 	}
 }
 
-func (c *Client) do(ctx context.Context, method, path string, body []byte, sign *State) (*http.Response, error) {
+func (c *Client) do(ctx context.Context, method, path string, body []byte, sign *State, hdr ...string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -46,6 +46,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, sign 
 	req.Header.Set("User-Agent", userAgent())
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	if sign != nil {
 		auth.Sign(req, sign.HostID, sign.secret, body, c.Now())
@@ -116,6 +119,21 @@ func (c *Client) Report(ctx context.Context, st *State, r *report.Report) error 
 		return err
 	}
 	resp, err := c.do(ctx, http.MethodPost, api.PathReport, body, st)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return checkStatus(resp, http.StatusAccepted)
+}
+
+// SBOM uploads a gzip-compressed CycloneDX SBOM of the host.
+func (c *Client) SBOM(ctx context.Context, st *State, gz []byte) error {
+	hc := *c.HTTP
+	hc.Timeout = 10 * time.Minute // large SBOMs on slow uplinks
+	saved := c.HTTP
+	c.HTTP = &hc
+	defer func() { c.HTTP = saved }()
+	resp, err := c.do(ctx, http.MethodPost, api.PathSBOM, gz, st, "Content-Encoding", "gzip")
 	if err != nil {
 		return err
 	}

@@ -31,7 +31,8 @@ services:
       HAFLEET_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       HAFLEET_EMAIL_FROM: ${EMAIL_FROM:-}
       HAFLEET_EMAIL_TO: ${EMAIL_TO:-}
-      # Used from milestone M4 (vulnerabilities):
+      # Vulnerability scanning with Dependency-Track (create the API key in
+      # its UI under Administration > Access Management > Teams).
       HAFLEET_DTRACK_URL: http://dtrack-api:8080
       HAFLEET_DTRACK_API_KEY: ${DTRACK_API_KEY}
       HAFLEET_GITHUB_TOKEN: ${GITHUB_TOKEN}

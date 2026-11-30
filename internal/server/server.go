@@ -20,6 +20,7 @@ import (
 	"github.com/stamp/hafleet/internal/auth"
 	"github.com/stamp/hafleet/internal/report"
 	"github.com/stamp/hafleet/internal/server/alerts"
+	"github.com/stamp/hafleet/internal/server/dtrack"
 	"github.com/stamp/hafleet/internal/server/notify"
 	"github.com/stamp/hafleet/internal/server/store"
 	"github.com/stamp/hafleet/internal/version"
@@ -52,6 +53,15 @@ type Config struct {
 	HTTP *http.Client
 	// DisableRegistry turns off registry digest lookups.
 	DisableRegistry bool
+
+	// DTrack enables SBOM uploads and vulnerability findings; nil disables.
+	DTrack *dtrack.Client
+	// Syft is the syft binary used to scan images (default "syft").
+	Syft string
+	// GitHubToken raises the rate limit for security advisory lookups.
+	GitHubToken string
+	// AdvisoryURL overrides the GitHub API base URL (tests).
+	AdvisoryURL string
 }
 
 // Server serves the agent and admin API.
@@ -88,7 +98,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST "+api.PathEnroll, s.enroll)
 	mux.HandleFunc("POST "+api.PathReport, s.agentAuth(maxReportBytes, s.report))
 	mux.HandleFunc("GET "+api.PathAgentConfig, s.agentAuth(0, s.agentConfig))
-	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxReportBytes, s.notImplemented))
+	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxSBOMBytes, s.sbom))
 
 	// Admin API.
 	mux.HandleFunc("GET /api/v1/sites", s.admin(s.listSites))
@@ -200,10 +210,6 @@ func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version.Version})
 }
 
-func (s *Server) notImplemented(w http.ResponseWriter, _ *http.Request, _ store.Host, _ []byte) {
-	writeError(w, http.StatusNotImplemented, "not implemented yet")
-}
-
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	var req api.EnrollRequest
 	if !readJSON(w, r, maxSmallBody, &req) {
@@ -275,7 +281,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, host store.Host,
 }
 
 func (s *Server) agentConfig(w http.ResponseWriter, _ *http.Request, _ store.Host, _ []byte) {
-	writeJSON(w, http.StatusOK, api.AgentConfig{IntervalSeconds: int(s.cfg.Interval.Seconds())})
+	writeJSON(w, http.StatusOK, api.AgentConfig{IntervalSeconds: int(s.cfg.Interval.Seconds()), SBOMEnabled: s.cfg.DTrack != nil})
 }
 
 func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
