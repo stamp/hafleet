@@ -6,7 +6,7 @@
 - Hosts get a name and tags instead of a site
 - Paste the onboarding link into `enroll`; `server` and `enroll_token` still work
 - Reports free disk in GB and backup sizes per location
-- App icon and logo
+- App icon and logo ([#18](https://github.com/stamp/hafleet/pull/18))
 
 ## 0.4.3
 
