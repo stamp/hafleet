@@ -184,8 +184,12 @@ func (s *Server) RefreshRegistry(ctx context.Context) error {
 
 	checker := registry.Checker{HTTP: s.cfg.HTTP}
 	entries := map[string]registryEntry{}
-	failed := 0
+	failed, skipped := 0, 0
 	for _, ref := range sorted {
+		if !s.registryAllowed(ref) {
+			skipped++
+			continue
+		}
 		d, err := checker.Digest(ctx, ref)
 		e := registryEntry{Digest: d, CheckedAt: s.now()}
 		if err != nil {
@@ -201,7 +205,7 @@ func (s *Server) RefreshRegistry(ctx context.Context) error {
 	if err := s.store.SetKV(ctx, kvDigests, b, s.now()); err != nil {
 		return err
 	}
-	s.log.Info("registry check done", "images", len(entries), "failed", failed)
+	s.log.Info("registry check done", "images", len(entries), "failed", failed, "skipped_not_allowed", skipped)
 	return nil
 }
 

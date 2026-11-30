@@ -29,7 +29,7 @@ const (
 	kvFindings   = "dt:findings"  // project key -> []status.Vuln
 
 	maxSBOMBytes     = 64 << 20  // compressed
-	maxSBOMExpanded  = 512 << 20 // after gunzip
+	maxSBOMExpanded  = 256 << 20 // after gunzip
 	maxScansPerRun   = 20
 	imageScanTimeout = 15 * time.Minute
 )
@@ -136,9 +136,13 @@ func (s *Server) sbom(w http.ResponseWriter, r *http.Request, host store.Host, b
 			writeError(w, http.StatusBadRequest, "invalid gzip body")
 			return
 		}
-		body, err = io.ReadAll(io.LimitReader(zr, maxSBOMExpanded))
+		body, err = io.ReadAll(io.LimitReader(zr, maxSBOMExpanded+1))
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid gzip body")
+			return
+		}
+		if len(body) > maxSBOMExpanded {
+			writeError(w, http.StatusRequestEntityTooLarge, "SBOM too large after decompression")
 			return
 		}
 	}
@@ -261,7 +265,7 @@ func (s *Server) RefreshVulns(ctx context.Context) error {
 	n := 0
 	for _, k := range keys {
 		p := projects[k]
-		if p.ScanRef == "" {
+		if p.ScanRef == "" || !s.registryAllowed(p.ScanRef) {
 			continue
 		}
 		if _, done := scanned[k]; done || n >= maxScansPerRun {

@@ -1,0 +1,32 @@
+# Keeps pinned versions current: actions are pinned to commit SHAs and
+# images to versions, so updates arrive as reviewable PRs instead of
+# silently through mutable tags.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      actions: {patterns: ["*"]}
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      go: {patterns: ["*"]}
+
+  - package-ecosystem: docker
+    directories: [/build, /apps/haos]
+    schedule: {interval: weekly}
+    groups:
+      images: {patterns: ["*"]}
+
+  - package-ecosystem: docker-compose
+    directories: [/deploy/server, /deploy/agent]
+    schedule: {interval: weekly}
+    ignore:
+      # 5.x needs PostgreSQL and a migration; upgrade deliberately.
+      - dependency-name: dependencytrack/*
+        update-types: [version-update:semver-major]
+    groups:
+      compose: {patterns: ["*"]}

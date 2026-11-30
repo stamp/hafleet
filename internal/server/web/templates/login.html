@@ -10,6 +10,8 @@
 <form class="card login" method="post" action="/login">
   <h1>hafleet</h1>
   {{if .Error}}<p class="error">Wrong token.</p>{{end}}
+  {{if .Limited}}<p class="error">Too many failed attempts. Try again in 15 minutes.</p>{{end}}
+  {{if .Cookie}}<p class="error">The token was right, but the browser did not keep the session cookie. The portal is probably served over plain HTTP: use HTTPS, or set <code>HAFLEET_INSECURE_COOKIES=true</code> on the server for local testing.</p>{{end}}
   <label for="token">Admin token</label>
   <input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
   <button type="submit">Log in</button>

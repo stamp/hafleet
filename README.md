@@ -34,9 +34,13 @@ Dependency-Track answer only private networks and Tailscale by default; change t
 
 ```sh
 cd deploy/server
-cp .env.example .env   # set domains and HAFLEET_ADMIN_TOKEN
+cp .env.example .env   # set domains and HAFLEET_ADMIN_TOKEN (openssl rand -base64 32)
 docker compose up -d
 ```
+
+Then open Dependency-Track once and change its default `admin`/`admin`
+password. The compose file pins Dependency-Track 4.14: version 5 needs
+PostgreSQL and does not upgrade in place.
 
 Create a site and an enrollment token for it:
 
@@ -51,7 +55,7 @@ The token is single use and valid for 24 hours (`-ttl` to change).
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `HAFLEET_ADMIN_TOKEN` | – (required) | Bearer token for the admin API |
+| `HAFLEET_ADMIN_TOKEN` | – (required) | Token for the portal and admin API, at least 32 characters |
 | `HAFLEET_LISTEN` | `:8080` | Listen address for the portal, admin API and agent API |
 | `HAFLEET_AGENT_LISTEN` | – | Optional second listener with only the agent API, e.g. `:8081` |
 | `HAFLEET_DATABASE_PATH` | `/data/hafleet.db` | SQLite database file |
@@ -60,11 +64,13 @@ The token is single use and valid for 24 hours (`-ttl` to change).
 | `HAFLEET_BACKUP_DIR` | `<db dir>/backup` | Daily `VACUUM INTO` backups; `off` disables |
 | `HAFLEET_BACKUP_KEEP` | `14` | Number of backups to keep |
 | `HAFLEET_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `HAFLEET_INSECURE_COOKIES` | `false` | Set `true` only to use the portal over plain HTTP for local testing |
+| `HAFLEET_INSECURE_COOKIES` | `false` | `true` lets you log in over plain HTTP (local testing). Without it the browser drops the Secure session cookie on HTTP, and the login page says so |
+| `HAFLEET_TRUSTED_PROXIES` | – | Reverse proxies whose `X-Forwarded-For` is trusted, as CIDRs or `private`. Used for client addresses in logs and login limits |
 | `HAFLEET_PUBLIC_URL` | – | The portal's URL, used for links in notifications |
 | `HAFLEET_DIGEST_TIME` | `07:00` | Local time of the daily summary; `off` disables it |
 | `HAFLEET_TIMEZONE` | `UTC` | Time zone for the digest, e.g. `Europe/Stockholm` |
 | `HAFLEET_REGISTRY_CHECK` | on | `off` stops checking registries for newer images |
+| `HAFLEET_REGISTRIES` | public registries | Registries the server may contact for image digests and scans, comma separated. Default: docker.io, ghcr.io, quay.io, lscr.io, gcr.io, registry.k8s.io, mcr.microsoft.com, public.ecr.aws, registry.gitlab.com, codeberg.org |
 | `HAFLEET_DTRACK_URL` | – | Dependency-Track API server, e.g. `http://dtrack-api:8080` |
 | `HAFLEET_DTRACK_API_KEY` | – | Dependency-Track API key (see Vulnerabilities) |
 | `HAFLEET_GITHUB_TOKEN` | – | Optional token for GitHub advisory lookups |
@@ -281,6 +287,23 @@ agent uses locally (HA token, restic password) are never sent.
   page or `POST /api/v1/hosts/{id}/rotate`.
 - A host can be revoked on its page or with `POST /api/v1/hosts/{id}/revoke`.
 - The agent is read-only. The server cannot run anything on the hosts.
+- Agent request bodies are only read after the host id and timestamp check
+  out, and large uploads are limited in number, so the internet-facing
+  agent port cannot be used to fill the server's memory.
+- Image references come from agents, so the server only contacts the
+  registries in `HAFLEET_REGISTRIES`, and never connects to loopback,
+  private, link-local or Tailscale addresses for them.
+- Ten failed logins or admin API calls from one address block it for
+  15 minutes. Portal sessions last 7 days; "Log out everywhere" at the
+  bottom of each page ends all of them. Changing `HAFLEET_ADMIN_TOKEN`
+  does the same.
+- The example Caddyfile sends HSTS. The Linux agent runs without
+  capabilities and with `no-new-privileges`, but as root, so it can read
+  root-owned files on the host (needed for backups and the host SBOM).
+- Agent secrets are stored in the server database and its backups in
+  plain text (HMAC needs them); treat `/data` as secret.
+- Actions are pinned to commit SHAs and images to versions; Dependabot
+  proposes updates.
 
 ## API
 

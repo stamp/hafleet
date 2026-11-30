@@ -11,6 +11,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/stamp/hafleet/internal/api"
 	"github.com/stamp/hafleet/internal/auth"
+	"github.com/stamp/hafleet/internal/imageref"
 	"github.com/stamp/hafleet/internal/report"
 	"github.com/stamp/hafleet/internal/server/alerts"
 	"github.com/stamp/hafleet/internal/server/dtrack"
@@ -29,6 +32,10 @@ import (
 const (
 	maxReportBytes = 2 << 20  // 2 MiB
 	maxSmallBody   = 64 << 10 // 64 KiB
+	// maxConcurrentReports and maxConcurrentSBOMs bound the memory used by
+	// uploads in flight; more requests get 503 and retry later.
+	maxConcurrentReports = 32
+	maxConcurrentSBOMs   = 2
 	// DefaultTokenTTL is how long an enrollment token is valid.
 	DefaultTokenTTL = 24 * time.Hour
 	// DefaultInterval is the report interval handed to agents.
@@ -39,6 +46,9 @@ const (
 type Config struct {
 	AdminToken string
 	Interval   time.Duration
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header
+	// is believed when finding the client address (logs, login limits).
+	TrustedProxies []netip.Prefix
 	// InsecureCookies drops the Secure flag from the portal session cookie,
 	// for running the portal over plain HTTP (local testing only).
 	InsecureCookies bool
@@ -53,6 +63,11 @@ type Config struct {
 	HTTP *http.Client
 	// DisableRegistry turns off registry digest lookups.
 	DisableRegistry bool
+	// Registries lists the registry hosts the server may contact for
+	// digest lookups and image scans; nil means DefaultRegistries. Image
+	// references come from agents, so this keeps them from pointing the
+	// server at internal hosts.
+	Registries []string
 
 	// DTrack enables SBOM uploads and vulnerability findings; nil disables.
 	DTrack *dtrack.Client
@@ -64,6 +79,22 @@ type Config struct {
 	AdvisoryURL string
 }
 
+// DefaultRegistries are the public registries contacted for image references.
+var DefaultRegistries = []string{
+	"docker.io", "ghcr.io", "quay.io", "lscr.io", "gcr.io", "registry.k8s.io",
+	"mcr.microsoft.com", "public.ecr.aws", "registry.gitlab.com", "codeberg.org",
+}
+
+// registryAllowed reports whether the registry of an image reference is in
+// the configured allowlist.
+func (s *Server) registryAllowed(ref string) bool {
+	list := s.cfg.Registries
+	if list == nil {
+		list = DefaultRegistries
+	}
+	return slices.Contains(list, strings.ToLower(imageref.Parse(ref).Registry))
+}
+
 // Server serves the agent and admin API.
 type Server struct {
 	store  store.Store
@@ -72,6 +103,11 @@ type Server struct {
 	now    func() time.Time
 	alerts *alerts.Engine
 	syncMu sync.Mutex // serialises alert syncs
+
+	// Caps on concurrent large agent uploads (memory use).
+	reportSem, sbomSem chan struct{}
+	// logins limits failed portal logins and admin API calls per client.
+	logins *limiter
 }
 
 // New returns a Server. now may be nil (time.Now).
@@ -86,7 +122,10 @@ func New(st store.Store, cfg Config, log *slog.Logger, now func() time.Time) *Se
 		cfg.Interval = DefaultInterval
 	}
 	return &Server{store: st, cfg: cfg, log: log, now: now,
-		alerts: alerts.New(st, cfg.Notifier, cfg.Alerts, log, now)}
+		alerts:    alerts.New(st, cfg.Notifier, cfg.Alerts, log, now),
+		reportSem: make(chan struct{}, maxConcurrentReports),
+		sbomSem:   make(chan struct{}, maxConcurrentSBOMs),
+		logins:    newLimiter(maxFailedLogins, failedLoginWindow, now)}
 }
 
 // Handler returns the HTTP handler with all routes.
@@ -125,10 +164,10 @@ func (s *Server) AgentHandler() http.Handler {
 func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("POST "+api.PathEnroll, s.enroll)
-	mux.HandleFunc("POST "+api.PathReport, s.agentAuth(maxReportBytes, s.report))
-	mux.HandleFunc("GET "+api.PathAgentConfig, s.agentAuth(0, s.agentConfig))
-	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxSBOMBytes, s.sbom))
-	mux.HandleFunc("POST "+api.PathRotate, s.agentAuth(maxSmallBody, s.rotate))
+	mux.HandleFunc("POST "+api.PathReport, s.agentAuth(maxReportBytes, s.reportSem, s.report))
+	mux.HandleFunc("GET "+api.PathAgentConfig, s.agentAuth(0, nil, s.agentConfig))
+	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxSBOMBytes, s.sbomSem, s.sbom))
+	mux.HandleFunc("POST "+api.PathRotate, s.agentAuth(maxSmallBody, nil, s.rotate))
 }
 
 // IssueEnrollToken creates a one-time enrollment token for a site and
@@ -171,19 +210,18 @@ func readJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
 }
 
 // agentAuth verifies the HMAC signature and passes the host and body on.
-// limit 0 means the request has no body.
-func (s *Server) agentAuth(limit int64, next func(http.ResponseWriter, *http.Request, store.Host, []byte)) http.HandlerFunc {
+// limit 0 means the request has no body. Headers, timestamp and host are
+// checked before the body is read, so unauthenticated clients cannot make
+// the server buffer large bodies. sem, when set, caps how many requests to
+// this endpoint are read and handled at once.
+func (s *Server) agentAuth(limit int64, sem chan struct{}, next func(http.ResponseWriter, *http.Request, store.Host, []byte)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var body []byte
-		if limit > 0 {
-			var err error
-			body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-			if err != nil {
-				writeError(w, http.StatusRequestEntityTooLarge, "body too large or unreadable")
-				return
-			}
-		}
 		id := auth.HostID(r)
+		if _, err := auth.CheckHeaders(r, s.now()); err != nil {
+			s.log.Warn("rejected agent request", "host", id, "err", err, "remote", s.clientIP(r))
+			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
 		host, err := s.store.GetHost(r.Context(), id)
 		if err != nil {
 			if !errors.Is(err, store.ErrNotFound) {
@@ -192,11 +230,33 @@ func (s *Server) agentAuth(limit int64, next func(http.ResponseWriter, *http.Req
 			writeError(w, http.StatusUnauthorized, "unknown host")
 			return
 		}
+		if host.Revoked {
+			writeError(w, http.StatusForbidden, "host revoked")
+			return
+		}
+		if sem != nil {
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			default:
+				w.Header().Set("Retry-After", "300")
+				writeError(w, http.StatusServiceUnavailable, "busy, retry later")
+				return
+			}
+		}
+		var body []byte
+		if limit > 0 {
+			body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+			if err != nil {
+				writeError(w, http.StatusRequestEntityTooLarge, "body too large or unreadable")
+				return
+			}
+		}
 		if err := auth.Verify(r, host.Secret, body, s.now()); err != nil {
 			// After a rotation the agent switches to the pending secret;
 			// the first request signed with it makes it current.
 			if host.NextSecret == nil || auth.Verify(r, host.NextSecret, body, s.now()) != nil {
-				s.log.Warn("rejected agent request", "host", id, "err", err, "remote", r.RemoteAddr)
+				s.log.Warn("rejected agent request", "host", id, "err", err, "remote", s.clientIP(r))
 				writeError(w, http.StatusUnauthorized, err.Error())
 				return
 			}
@@ -208,19 +268,22 @@ func (s *Server) agentAuth(limit int64, next func(http.ResponseWriter, *http.Req
 			s.log.Info("agent secret rotated", "host", id)
 			host.Secret, host.NextSecret, host.RotateRequested = host.NextSecret, nil, false
 		}
-		if host.Revoked {
-			writeError(w, http.StatusForbidden, "host revoked")
-			return
-		}
 		next(w, r, host, body)
 	}
 }
 
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		ip := s.clientIP(r)
+		if s.logins.Blocked(ip) {
+			writeError(w, http.StatusTooManyRequests, "too many failed attempts, try again later")
+			return
+		}
 		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || s.cfg.AdminToken == "" ||
 			subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.AdminToken)) != 1 {
+			s.logins.Fail(ip)
+			s.log.Warn("admin API auth failed", "remote", ip)
 			writeError(w, http.StatusUnauthorized, "admin token required")
 			return
 		}
@@ -267,7 +330,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		Secret:       secret,
 	}, s.now())
 	if errors.Is(err, store.ErrTokenInvalid) {
-		s.log.Warn("enrollment rejected", "hostname", req.Hostname, "remote", r.RemoteAddr)
+		s.log.Warn("enrollment rejected", "hostname", req.Hostname, "remote", s.clientIP(r))
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}

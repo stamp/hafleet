@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -o /out/hafleet-server ./cmd/hafleet-server \
  && mkdir -p /out/data
 
-FROM anchore/syft:latest AS syft
+FROM anchore/syft:v1.57.2 AS syft
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/hafleet-server /usr/local/bin/hafleet-server

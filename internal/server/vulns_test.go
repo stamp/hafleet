@@ -76,6 +76,8 @@ func TestVulnerabilityPipeline(t *testing.T) {
 	rep.Components = []report.Component{
 		{Type: report.ComponentContainer, Name: "mosquitto", Image: "eclipse-mosquitto:2", Digest: "sha256:abc", Extra: map[string]string{"state": "running"}},
 		{Type: report.ComponentContainer, Name: "stopped", Image: "busybox", Digest: "sha256:def", Extra: map[string]string{"state": "exited"}},
+		// Not in the registry allowlist: never scanned.
+		{Type: report.ComponentContainer, Name: "internal", Image: "dtrack-api:8080/x:1", Digest: "sha256:999", Extra: map[string]string{"state": "running"}},
 		{Type: report.ComponentHACore, Name: "core", Installed: "2026.11.2", Image: "ghcr.io/home-assistant/qemux86-64-homeassistant:2026.11.2"},
 	}
 	h := f.host(rep, f.now)

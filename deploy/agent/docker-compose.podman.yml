@@ -6,7 +6,7 @@
 #   podman compose -f docker-compose.podman.yml up -d
 services:
   socket-proxy:
-    image: docker.io/tecnativa/docker-socket-proxy:latest
+    image: docker.io/tecnativa/docker-socket-proxy:v0.4.2
     restart: unless-stopped
     environment:
       CONTAINERS: 1
@@ -20,6 +20,11 @@ services:
   hafleet-agent:
     image: ghcr.io/stamp/hafleet-agent:latest
     restart: unless-stopped
+    # The agent only reads. No capabilities: it can read files owned by
+    # root (the uid it runs as), but not other users' private files, and
+    # it cannot gain privileges.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       HAFLEET_SERVER: ${HAFLEET_SERVER}
       HAFLEET_ENROLL_TOKEN: ${ENROLL_TOKEN}

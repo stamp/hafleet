@@ -61,20 +61,34 @@ func Sign(req *http.Request, hostID string, secret, body []byte, now time.Time) 
 // HostID returns the host id claimed by the request, before verification.
 func HostID(r *http.Request) string { return r.Header.Get(HeaderHost) }
 
-// Verify checks the signature on r against secret.
-func Verify(r *http.Request, secret, body []byte, now time.Time) error {
+// CheckHeaders checks that the signature headers are present and the
+// timestamp is within MaxSkew. It needs no secret or body, so the server can
+// run it before reading a large request body.
+func CheckHeaders(r *http.Request, now time.Time) (int64, error) {
 	tsRaw, sigRaw := r.Header.Get(HeaderTimestamp), r.Header.Get(HeaderSignature)
 	if r.Header.Get(HeaderHost) == "" || tsRaw == "" || sigRaw == "" {
-		return ErrMissingHeaders
+		return 0, ErrMissingHeaders
 	}
 	ts, err := strconv.ParseInt(tsRaw, 10, 64)
 	if err != nil {
-		return ErrBadTimestamp
+		return 0, ErrBadTimestamp
 	}
 	if d := now.Sub(time.Unix(ts, 0)); d > MaxSkew || d < -MaxSkew {
-		return ErrBadTimestamp
+		return 0, ErrBadTimestamp
 	}
-	sig, err := hex.DecodeString(sigRaw)
+	if len(sigRaw) != 2*sha256.Size {
+		return 0, ErrBadSignature
+	}
+	return ts, nil
+}
+
+// Verify checks the signature on r against secret.
+func Verify(r *http.Request, secret, body []byte, now time.Time) error {
+	ts, err := CheckHeaders(r, now)
+	if err != nil {
+		return err
+	}
+	sig, err := hex.DecodeString(r.Header.Get(HeaderSignature))
 	if err != nil {
 		return ErrBadSignature
 	}
