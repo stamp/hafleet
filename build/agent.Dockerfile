@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Agent image for Linux hosts with Docker or Podman (mode linux).
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS TARGETARCH VERSION=dev COMMIT=unknown
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
 
 FROM anchore/syft:v1.57.2 AS syft
 
-FROM alpine:3.22
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata \
  && mkdir -p /var/lib/hafleet-agent
 COPY --from=build /out/hafleet-agent /usr/local/bin/hafleet-agent

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Home Assistant app image (mode haos). Built from the repository root:
 #   docker build -f apps/haos/Dockerfile .
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS TARGETARCH VERSION=dev COMMIT=unknown
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -11,7 +11,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/stamp/hafleet/internal/version.Version=${VERSION} -X github.com/stamp/hafleet/internal/version.Commit=${COMMIT}" \
       -o /out/hafleet-agent ./cmd/hafleet-agent
 
-FROM alpine:3.22
+FROM alpine:3.24
 ARG VERSION=dev BUILD_ARCH
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=build /out/hafleet-agent /usr/local/bin/hafleet-agent
