@@ -122,6 +122,24 @@
   {{else}}<p class="muted">No backups reported.</p>{{end}}
 </section>
 
+<section class="card">
+  <h2>Agent</h2>
+  <dl>
+    <dt>Host id</dt><dd class="mono">{{$.Row.Host.ID}}</dd>
+    <dt>Enrolled</dt><dd>{{ts (ptr $.Row.Host.CreatedAt)}}</dd>
+    <dt>Secret</dt><dd>{{if $.Row.Host.SecretRotatedAt.IsZero}}from enrollment{{else}}rotated {{ts (ptr $.Row.Host.SecretRotatedAt)}}{{end}}{{if $.Row.Host.RotateRequested}} · <strong>rotation requested</strong>, happens on the next report{{end}}</dd>
+  </dl>
+  {{if not $.Row.Host.Revoked}}
+  <div class="actions host-actions">
+    <form method="post" action="/hosts/{{$.Row.Host.ID}}/rotate"><button class="small-btn ghost">Rotate secret</button></form>
+    <details class="danger"><summary class="small-btn ghost">Revoke host…</summary>
+      <p class="small">The agent's reports will be rejected and its alerts closed. To bring it back, enroll it again with a new token.</p>
+      <form method="post" action="/hosts/{{$.Row.Host.ID}}/revoke"><button class="small-btn danger-btn">Revoke {{$.Row.Host.Hostname}}</button></form>
+    </details>
+  </div>
+  {{end}}
+</section>
+
 <details class="card">
   <summary>Raw report</summary>
   <pre>{{$.Raw}}</pre>

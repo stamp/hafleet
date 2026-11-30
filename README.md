@@ -8,7 +8,8 @@ A small agent on each host pushes a status report over HTTPS to a central
 server. The server never connects to the hosts, so it works across NAT,
 separate Tailscale tailnets and customer networks without any VPN.
 
-> **Status:** milestone M4. Agents report packages, automatic updates,
+> **Status:** milestone M5, ready for rollout ([checklist](docs/rollout.md),
+> [what is collected](docs/data-collected.md)). Agents report packages, automatic updates,
 > reboots, containers, backups and Home Assistant itself; the server checks
 > Home Assistant security advisories, scans host SBOMs and container images
 > for vulnerabilities with Dependency-Track, turns problems into alerts and
@@ -266,7 +267,11 @@ agent uses locally (HA token, restic password) are never sent.
 - Enrollment tokens are single use, expire, and are stored hashed.
 - Every agent request is signed with HMAC-SHA256 over method, path,
   timestamp and body; requests more than 5 minutes off are rejected.
-- A host can be revoked: `POST /api/v1/hosts/{id}/revoke`.
+- Each agent rotates its secret every 30 days. The new secret is accepted
+  alongside the old one until the agent first uses it, so a lost response
+  cannot lock an agent out. Force a rotation with the button on the host
+  page or `POST /api/v1/hosts/{id}/rotate`.
+- A host can be revoked on its page or with `POST /api/v1/hosts/{id}/revoke`.
 - The agent is read-only. The server cannot run anything on the hosts.
 
 ## API
@@ -284,6 +289,7 @@ Admin endpoints (`Authorization: Bearer $HAFLEET_ADMIN_TOKEN`):
 | `GET /api/v1/hosts` | List hosts with last seen time |
 | `GET /api/v1/hosts/{id}/report` | Latest raw report |
 | `POST /api/v1/hosts/{id}/revoke` | Revoke a host |
+| `POST /api/v1/hosts/{id}/rotate` | Make the agent rotate its secret on its next report |
 | `GET /api/v1/sites/{id}/settings` | Thresholds: overrides, effective, defaults |
 | `PUT /api/v1/sites/{id}/settings` | Replace a site's threshold overrides |
 | `GET /api/v1/alerts` | Open alerts (`?host=`, `?closed_since=7d`) |
@@ -315,3 +321,15 @@ git push --follow-tags
 The script sets the HA app version so Home Assistant offers the update. Pushes
 to `main` publish images tagged `edge`; tags publish `X.Y.Z`, `X.Y` and
 `latest`, signed with cosign and with SBOM and provenance attestations.
+
+Verify an image before deploying it:
+
+```sh
+cosign verify ghcr.io/stamp/hafleet-server:latest \
+  --certificate-identity-regexp '^https://github.com/stamp/hafleet/\.github/workflows/release\.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+The first time an image is published, GitHub makes the package private.
+Make each package public (Package settings → Change visibility) so Home
+Assistant and the agents can pull without logging in.

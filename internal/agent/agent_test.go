@@ -210,3 +210,58 @@ func TestNoSBOMWhenServerDisabled(t *testing.T) {
 		t.Fatal("SBOM generated although the server does not want it")
 	}
 }
+
+func TestAgentRotatesSecret(t *testing.T) {
+	ctx := context.Background()
+	st := memstore.New()
+	srv := httptest.NewServer(server.New(st, server.Config{AdminToken: "x"}, nil, nil).Handler())
+	defer srv.Close()
+	site, _ := st.CreateSite(ctx, "s", time.Now())
+	token, _, _ := server.IssueEnrollToken(ctx, st, site.ID, time.Hour, time.Now())
+	dir := t.TempDir()
+	newAgent := func() *Agent {
+		a, _ := New(Config{Kind: report.KindLinux, Server: srv.URL, EnrollToken: token, StateDir: dir,
+			Collectors: []collect.Collector{fakeCollector{name: "fake"}}})
+		return a
+	}
+	if _, err := newAgent().RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := LoadState(dir)
+	if first.RotatedAt.IsZero() {
+		t.Fatal("enrollment time not recorded")
+	}
+
+	// Admin asks for a rotation: the next run rotates and saves the state.
+	if err := st.RequestRotation(ctx, first.HostID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newAgent().RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := LoadState(dir)
+	if second.Secret == first.Secret {
+		t.Fatal("secret not rotated")
+	}
+	h, _ := st.GetHost(ctx, first.HostID)
+	if h.RotateRequested || h.NextSecret != nil || base64.RawURLEncoding.EncodeToString(h.Secret) != second.Secret {
+		t.Fatalf("server not switched to the new secret: %+v", h)
+	}
+
+	// After 30 days the agent rotates on its own.
+	second.RotatedAt = time.Now().Add(-31 * 24 * time.Hour)
+	if err := second.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newAgent().RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	third, _ := LoadState(dir)
+	if third.Secret == second.Secret || time.Since(third.RotatedAt) > time.Minute {
+		t.Fatal("no automatic rotation after 30 days")
+	}
+	// The rotated secret works.
+	if _, err := newAgent().RunOnce(ctx); err != nil {
+		t.Fatalf("run with rotated secret: %v", err)
+	}
+}

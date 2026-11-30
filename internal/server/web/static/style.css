@@ -80,3 +80,9 @@ nav a:not(.brand) { color: var(--muted); font-size: 14px; }
 code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
 .nowrap { white-space: nowrap; }
 @media (max-width: 480px) { nav { gap: 10px; } nav a:not(.brand) { font-size: 13px; } }
+
+.host-actions { margin-top: 12px; align-items: flex-start; }
+details.danger summary { list-style: none; cursor: pointer; display: inline-block; }
+details.danger summary::-webkit-details-marker { display: none; }
+details.danger[open] { border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.danger-btn { background: var(--crit); }

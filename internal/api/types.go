@@ -9,6 +9,7 @@ const (
 	PathReport      = "/api/v1/report"
 	PathSBOM        = "/api/v1/sbom"
 	PathAgentConfig = "/api/v1/agent/config"
+	PathRotate      = "/api/v1/agent/rotate"
 )
 
 // EnrollRequest is sent once by a new agent.
@@ -29,6 +30,14 @@ type EnrollResponse struct {
 type AgentConfig struct {
 	IntervalSeconds int  `json:"interval_seconds"`
 	SBOMEnabled     bool `json:"sbom_enabled"`
+	// RotateSecret asks the agent to rotate its secret now.
+	RotateSecret bool `json:"rotate_secret"`
+}
+
+// RotateResponse carries the agent's new secret. The old one stays valid
+// until the agent signs a request with the new one.
+type RotateResponse struct {
+	Secret string `json:"secret"` // base64url
 }
 
 // CreateSiteRequest creates a site (admin).

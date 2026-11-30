@@ -23,8 +23,11 @@ var schemaV1 string
 //go:embed schema_v2.sql
 var schemaV2 string
 
+//go:embed schema_v3.sql
+var schemaV3 string
+
 // latestVersion is the schema version this server writes.
-const latestVersion = 2
+const latestVersion = 3
 
 // Store is a SQLite-backed store.Store.
 type Store struct {
@@ -81,7 +84,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	for _, m := range []struct {
 		version int
 		sql     string
-	}{{1, schemaV1}, {2, schemaV2}} {
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}} {
 		if version >= m.version {
 			continue
 		}
@@ -185,18 +188,60 @@ func (s *Store) Enroll(ctx context.Context, hash []byte, h store.Host, now time.
 	return h, tx.Commit()
 }
 
-const hostColumns = "h.id, h.site_id, h.hostname, h.kind, h.agent_version, h.secret, h.created_at, h.last_seen, h.revoked"
+const hostColumns = "h.id, h.site_id, h.hostname, h.kind, h.agent_version, h.secret, h.created_at, h.last_seen, h.revoked, h.next_secret, h.rotate_requested, h.secret_rotated_at"
 
 func scanHost(sc interface{ Scan(...any) error }, extra ...any) (store.Host, error) {
 	var h store.Host
-	var created, seen int64
-	var revoked int
-	dest := append([]any{&h.ID, &h.SiteID, &h.Hostname, &h.Kind, &h.AgentVersion, &h.Secret, &created, &seen, &revoked}, extra...)
+	var created, seen, rotated int64
+	var revoked, rotate int
+	dest := append([]any{&h.ID, &h.SiteID, &h.Hostname, &h.Kind, &h.AgentVersion, &h.Secret, &created, &seen, &revoked,
+		&h.NextSecret, &rotate, &rotated}, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return store.Host{}, err
 	}
 	h.CreatedAt, h.LastSeen, h.Revoked = fromTS(created), fromTS(seen), revoked != 0
+	h.RotateRequested, h.SecretRotatedAt = rotate != 0, fromTS(rotated)
 	return h, nil
+}
+
+func (s *Store) SetNextSecret(ctx context.Context, id string, secret []byte) ([]byte, error) {
+	res, err := s.db.ExecContext(ctx, "UPDATE hosts SET next_secret = ? WHERE id = ? AND next_secret IS NULL", secret, id)
+	if err != nil {
+		return nil, err
+	}
+	_ = res
+	var next []byte
+	err = s.db.QueryRowContext(ctx, "SELECT next_secret FROM hosts WHERE id = ?", id).Scan(&next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	return next, err
+}
+
+func (s *Store) PromoteSecret(ctx context.Context, id string, now time.Time) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE hosts SET secret = next_secret, next_secret = NULL, rotate_requested = 0, secret_rotated_at = ?
+		 WHERE id = ? AND next_secret IS NOT NULL`, ts(now), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, err := s.GetHost(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) RequestRotation(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE hosts SET rotate_requested = 1 WHERE id = ?", id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) GetHost(ctx context.Context, id string) (store.Host, error) {
