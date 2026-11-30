@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="/">hafleet</a>
+  <nav><a class="brand" href="/">hafleet</a><a href="/">Hosts</a><a href="/alerts">Alerts</a></nav>
   <form method="post" action="/logout"><button class="link" type="submit">Log out</button></form>
 </header>
 <main>
@@ -19,6 +19,20 @@
 <footer>hafleet {{.}}</footer>
 </body>
 </html>
+{{end}}
+
+{{define "alertactions"}}
+<span class="actions">
+  {{if .Alert.AckedAt}}<span class="badge">acknowledged</span>
+  {{else if silenced .Alert .Now}}<span class="badge">snoozed until {{ts .Alert.SnoozedUntil}}</span>{{end}}
+  {{if silenced .Alert .Now}}
+  <form method="post" action="/alerts/{{.Alert.ID}}/unack"><input type="hidden" name="back" value="{{.Back}}"><button class="small-btn ghost">Unsilence</button></form>
+  {{else}}
+  <form method="post" action="/alerts/{{.Alert.ID}}/ack"><input type="hidden" name="back" value="{{.Back}}"><button class="small-btn">Acknowledge</button></form>
+  <form method="post" action="/alerts/{{.Alert.ID}}/snooze"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="d" value="1d"><button class="small-btn ghost">Snooze 1d</button></form>
+  <form method="post" action="/alerts/{{.Alert.ID}}/snooze"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="d" value="7d"><button class="small-btn ghost">1w</button></form>
+  {{end}}
+</span>
 {{end}}
 
 {{define "dot"}}<span class="dot {{level .}}" title="{{level .}}"></span>{{end}}

@@ -4,6 +4,7 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -77,5 +78,38 @@ func TestBackup(t *testing.T) {
 	}
 	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
 		t.Fatal("backup file missing")
+	}
+}
+
+func TestMigrateFromV1(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open(driverName, DSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, schemaV1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO sites (name, created_at) VALUES ('familjen', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer s.Close()
+	var version int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != latestVersion {
+		t.Fatalf("version = %d, %v", version, err)
+	}
+	sites, _ := s.ListSites(ctx)
+	if len(sites) != 1 {
+		t.Fatal("data lost in migration")
+	}
+	if err := s.SetSiteSettings(ctx, sites[0].ID, []byte("{}"), time.Now()); err != nil {
+		t.Fatalf("v2 table missing: %v", err)
 	}
 }

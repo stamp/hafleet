@@ -27,18 +27,21 @@ type rep struct {
 
 // Store is safe for concurrent use.
 type Store struct {
-	mu      sync.Mutex
-	nextID  int64
-	sites   map[int64]store.Site
-	tokens  []*token
-	hosts   map[string]store.Host
-	reports []rep
+	mu       sync.Mutex
+	nextID   int64
+	sites    map[int64]store.Site
+	tokens   []*token
+	hosts    map[string]store.Host
+	reports  []rep
+	settings map[int64][]byte
+	alerts   []store.Alert
+	kv       map[string][]byte
 }
 
 var _ store.Store = (*Store)(nil)
 
 func New() *Store {
-	return &Store{sites: map[int64]store.Site{}, hosts: map[string]store.Host{}}
+	return &Store{sites: map[int64]store.Site{}, hosts: map[string]store.Host{}, settings: map[int64][]byte{}, kv: map[string][]byte{}}
 }
 
 func (s *Store) CreateSite(_ context.Context, name string, now time.Time) (store.Site, error) {
@@ -169,6 +172,94 @@ func (s *Store) PruneReports(_ context.Context, cutoff time.Time) (int64, error)
 	}
 	s.reports = kept
 	return n, nil
+}
+
+func (s *Store) SiteSettings(_ context.Context, siteID int64) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.sites[siteID]; !ok {
+		return nil, store.ErrNotFound
+	}
+	return append([]byte(nil), s.settings[siteID]...), nil
+}
+
+func (s *Store) SetSiteSettings(_ context.Context, siteID int64, b []byte, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.sites[siteID]; !ok {
+		return store.ErrNotFound
+	}
+	s.settings[siteID] = append([]byte(nil), b...)
+	return nil
+}
+
+func (s *Store) SaveAlert(_ context.Context, a store.Alert) (store.Alert, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a.ID == 0 {
+		if _, ok := s.hosts[a.HostID]; !ok {
+			return store.Alert{}, store.ErrNotFound
+		}
+		s.nextID++
+		a.ID = s.nextID
+		s.alerts = append(s.alerts, a)
+		return a, nil
+	}
+	for i := range s.alerts {
+		if s.alerts[i].ID == a.ID {
+			s.alerts[i] = a
+			return a, nil
+		}
+	}
+	return store.Alert{}, store.ErrNotFound
+}
+
+func (s *Store) GetAlert(_ context.Context, id int64) (store.Alert, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.alerts {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return store.Alert{}, store.ErrNotFound
+}
+
+func (s *Store) ListAlerts(_ context.Context, f store.AlertFilter) ([]store.Alert, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.Alert
+	for i := len(s.alerts) - 1; i >= 0; i-- {
+		a := s.alerts[i]
+		if f.HostID != "" && a.HostID != f.HostID {
+			continue
+		}
+		if a.ClosedAt != nil && (f.OpenOnly || f.ClosedSince.IsZero() || a.ClosedAt.Before(f.ClosedSince)) {
+			continue
+		}
+		out = append(out, a)
+		if f.Limit > 0 && len(out) == f.Limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) GetKV(_ context.Context, key string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.kv[key]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return append([]byte(nil), v...), nil
+}
+
+func (s *Store) SetKV(_ context.Context, key string, value []byte, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kv[key] = append([]byte(nil), value...)
+	return nil
 }
 
 func (s *Store) Backup(context.Context, string) error {

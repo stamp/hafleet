@@ -53,20 +53,6 @@ type Check struct {
 	Detail string
 }
 
-// Thresholds used by Evaluate.
-const (
-	offlineWarn     = 45 * time.Minute
-	offlineCrit     = 2 * time.Hour
-	haBackupMaxAge  = 26 * time.Hour
-	backupMaxAge    = 48 * time.Hour
-	offsiteMaxAge   = 7 * 24 * time.Hour
-	rebootWarnAfter = 7 * 24 * time.Hour
-	listsMaxAge     = 3 * 24 * time.Hour
-	eolWarnBefore   = 90 * 24 * time.Hour
-	diskWarnPct     = 15.0
-	diskCritPct     = 5.0
-)
-
 // Host is the evaluated status of one host.
 type Host struct {
 	Checks []Check
@@ -116,6 +102,14 @@ func (h *Host) add(area Area, key string, level Level, title, detail string) {
 	h.Checks = append(h.Checks, Check{Area: area, Key: key, Level: level, Title: title, Detail: detail})
 }
 
+// shortList joins up to n items and says how many were left out.
+func shortList(items []string, n int) string {
+	if len(items) <= n {
+		return strings.Join(items, ", ")
+	}
+	return strings.Join(items[:n], ", ") + " and " + strconv.Itoa(len(items)-n) + " more"
+}
+
 // Age formats a duration for humans: "5m", "3h", "4d".
 func Age(d time.Duration) string {
 	switch {
@@ -129,9 +123,16 @@ func Age(d time.Duration) string {
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
 
-// Evaluate checks a report received at lastSeen. r may be nil when the host
-// has enrolled but not reported yet.
+// Evaluate checks a report with the default thresholds and no server-side
+// context.
 func Evaluate(r *report.Report, lastSeen, now time.Time) Host {
+	return EvaluateWith(r, lastSeen, now, Context{})
+}
+
+// EvaluateWith checks a report received at lastSeen. r may be nil when the
+// host has enrolled but not reported yet.
+func EvaluateWith(r *report.Report, lastSeen, now time.Time, ctx Context) Host {
+	th := ctx.th()
 	var h Host
 	if r == nil || lastSeen.IsZero() {
 		h.add(AreaOnline, "no-report", Warn, "No report yet", "The agent has enrolled but not sent a report.")
@@ -139,22 +140,23 @@ func Evaluate(r *report.Report, lastSeen, now time.Time) Host {
 	}
 
 	switch age := now.Sub(lastSeen); {
-	case age > offlineCrit:
+	case age > th.OfflineCrit.D():
 		h.add(AreaOnline, "offline", Crit, "Agent silent", "Last report "+Age(age)+" ago.")
-	case age > offlineWarn:
+	case age > th.OfflineWarn.D():
 		h.add(AreaOnline, "offline", Warn, "Agent late", "Last report "+Age(age)+" ago.")
 	default:
 		h.add(AreaOnline, "offline", OK, "Online", "Last report "+Age(age)+" ago.")
 	}
 
-	evalUpdates(&h, r, now)
-	evalBackups(&h, r, now)
-	evalHealth(&h, r)
+	evalUpdates(&h, r, now, th, ctx)
+	evalBackups(&h, r, now, th)
+	evalHealth(&h, r, th)
 	return h
 }
 
-func evalUpdates(h *Host, r *report.Report, now time.Time) {
+func evalUpdates(h *Host, r *report.Report, now time.Time, th Thresholds, ctx Context) {
 	var pending, security, haUpdates int
+	var imageUpdates []string
 	known := false // whether the report says anything about updates
 	var haNames []string
 	runningNoBoot := []string{}
@@ -164,15 +166,26 @@ func evalUpdates(h *Host, r *report.Report, now time.Time) {
 			known = true
 			pending += c.Pending
 			security += c.PendingSecurity
-			if lu, err := time.Parse(time.RFC3339, c.Extra["lists_updated"]); err == nil && now.Sub(lu) > listsMaxAge {
+			if lu, err := time.Parse(time.RFC3339, c.Extra["lists_updated"]); err == nil && now.Sub(lu) > th.ListsMaxAge.D() {
 				h.add(AreaUpdates, "apt-lists-old", Warn, "Package lists are old",
 					"apt lists were last updated "+Age(now.Sub(lu))+" ago, so the update counts may be wrong.")
 			}
 			if len(c.Details) > 0 {
 				h.add(AreaUpdates, "security-updates", Warn, strconv.Itoa(c.PendingSecurity)+" security updates pending",
-					strings.Join(c.Details, ", "))
+					shortList(c.Details, 10))
 			}
 		case report.ComponentHACore, report.ComponentHASupervisor, report.ComponentOS, report.ComponentHAApp, report.ComponentHAUpdateEntity:
+			if c.Type == report.ComponentHACore && c.Latest == "" && ctx.Releases.Core != "" && c.Installed != "" {
+				// HA Container reports no latest version; use the release feed.
+				c.Latest = ctx.Releases.Core
+				c.UpdateAvailable = CompareDotted(c.Installed, c.Latest) < 0
+			}
+			if c.Type == report.ComponentHACore && th.HABehindReleases > 0 {
+				if n := MonthsBehind(c.Installed, c.Latest); n > th.HABehindReleases {
+					h.add(AreaUpdates, "ha-core-behind", Warn, "Home Assistant is "+strconv.Itoa(n)+" releases behind",
+						"Installed "+c.Installed+", latest "+c.Latest+". Old versions miss security fixes and are harder to upgrade.")
+				}
+			}
 			if c.Latest != "" {
 				known = true
 			}
@@ -181,6 +194,9 @@ func evalUpdates(h *Host, r *report.Report, now time.Time) {
 				haNames = append(haNames, c.Name+" "+c.Installed+" → "+c.Latest)
 			}
 		case report.ComponentContainer:
+			if remote, ok := ctx.RemoteDigests[c.Image]; ok && c.Digest != "" && remote != "" && remote != c.Digest && c.Extra["state"] == "running" {
+				imageUpdates = append(imageUpdates, c.Name)
+			}
 			if c.Extra["state"] == "running" && c.Extra["starts_on_boot"] == "false" {
 				runningNoBoot = append(runningNoBoot, c.Name)
 			}
@@ -188,6 +204,10 @@ func evalUpdates(h *Host, r *report.Report, now time.Time) {
 	}
 	if haUpdates > 0 {
 		h.add(AreaUpdates, "ha-updates", Info, strconv.Itoa(haUpdates)+" Home Assistant updates available", strings.Join(haNames, "; "))
+	}
+	if len(imageUpdates) > 0 {
+		h.add(AreaUpdates, "image-updates", Info, strconv.Itoa(len(imageUpdates))+" containers have a newer image",
+			"The image tag points to a newer digest in the registry: "+strings.Join(imageUpdates, ", "))
 	}
 	if pending > security {
 		h.add(AreaUpdates, "updates", Info, strconv.Itoa(pending)+" package updates pending", "")
@@ -234,7 +254,7 @@ func evalUpdates(h *Host, r *report.Report, now time.Time) {
 		level, detail := Info, ""
 		if rr.Since != nil {
 			detail = "Since " + Age(now.Sub(*rr.Since)) + " ago."
-			if now.Sub(*rr.Since) > rebootWarnAfter && !autoReboot {
+			if now.Sub(*rr.Since) > th.RebootWarnAfter.D() && !autoReboot {
 				level = Warn
 			}
 		}
@@ -251,13 +271,13 @@ func evalUpdates(h *Host, r *report.Report, now time.Time) {
 		switch left := end.Sub(now); {
 		case left < 0:
 			h.add(AreaUpdates, "os-eol", Crit, r.Host.OS+" is end of life", "Support ended "+end.Format("2006-01-02")+".")
-		case left < eolWarnBefore:
+		case left < th.EOLWarnBefore.D():
 			h.add(AreaUpdates, "os-eol", Warn, r.Host.OS+" reaches end of life soon", "Support ends "+end.Format("2006-01-02")+".")
 		}
 	}
 }
 
-func evalBackups(h *Host, r *report.Report, now time.Time) {
+func evalBackups(h *Host, r *report.Report, now time.Time, th Thresholds) {
 	if len(r.Backups) == 0 {
 		h.add(AreaBackup, "no-backup", Warn, "No backup reported", "Neither Home Assistant backups nor backup status files were found.")
 		h.Backup = "none"
@@ -277,9 +297,9 @@ func evalBackups(h *Host, r *report.Report, now time.Time) {
 			continue
 		}
 		age := now.Sub(*b.LastSuccess)
-		maxAge := backupMaxAge
+		maxAge := th.BackupMaxAge.D()
 		if b.Type == "ha-backup" {
-			maxAge = haBackupMaxAge
+			maxAge = th.HABackupMaxAge.D()
 		}
 		if age > maxAge {
 			h.add(AreaBackup, "backup-old:"+label, Crit, "Backup "+label+" is "+Age(age)+" old", "")
@@ -291,8 +311,8 @@ func evalBackups(h *Host, r *report.Report, now time.Time) {
 			newestOffsite = *b.LastSuccess
 		}
 	}
-	if newestOffsite.IsZero() || now.Sub(newestOffsite) > offsiteMaxAge {
-		h.add(AreaBackup, "no-offsite", Warn, "No recent offsite backup", "No backup stored away from the host in the last 7 days.")
+	if newestOffsite.IsZero() || now.Sub(newestOffsite) > th.OffsiteMaxAge.D() {
+		h.add(AreaBackup, "no-offsite", Warn, "No recent offsite backup", "No backup stored away from the host in the last "+Age(th.OffsiteMaxAge.D())+".")
 	}
 	if newest.IsZero() {
 		h.Backup = "never"
@@ -301,12 +321,12 @@ func evalBackups(h *Host, r *report.Report, now time.Time) {
 	}
 }
 
-func evalHealth(h *Host, r *report.Report) {
+func evalHealth(h *Host, r *report.Report, th Thresholds) {
 	if d := r.Health.DiskFreePct; d != nil {
 		switch {
-		case *d < diskCritPct:
+		case *d < th.DiskCritPct:
 			h.add(AreaHealth, "disk", Crit, fmt.Sprintf("Disk almost full (%.0f%% free)", *d), "")
-		case *d < diskWarnPct:
+		case *d < th.DiskWarnPct:
 			h.add(AreaHealth, "disk", Warn, fmt.Sprintf("Low disk space (%.0f%% free)", *d), "")
 		}
 	}

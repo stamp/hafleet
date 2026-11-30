@@ -65,3 +65,12 @@ th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align:
 .problems { list-style: none; padding: 0; margin: 0; }
 .problems li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .problems li:last-child { border-bottom: 0; }
+
+nav { display: flex; gap: 16px; align-items: center; }
+nav a:not(.brand) { color: var(--muted); font-size: 14px; }
+.alert-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.actions { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.actions form { display: inline; }
+.small-btn { font-size: 13px; padding: 4px 10px; border-radius: 6px; }
+.small-btn.ghost { background: none; color: var(--accent); border: 1px solid var(--line); }
+.badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--line); color: var(--muted); }

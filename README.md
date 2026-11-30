@@ -8,10 +8,10 @@ A small agent on each host pushes a status report over HTTPS to a central
 server. The server never connects to the hosts, so it works across NAT,
 separate Tailscale tailnets and customer networks without any VPN.
 
-> **Status:** milestone M1. Agents report packages, automatic updates,
-> reboots, containers and backups; the portal shows an overview and a page
-> per host. Alerts (M2), HA Core details (M3) and vulnerability scanning
-> (M4) follow.
+> **Status:** milestone M2. Agents report packages, automatic updates,
+> reboots, containers and backups; the server turns problems into alerts
+> and notifies by ntfy, e-mail, webhook or MQTT. HA Core details (M3) and
+> vulnerability scanning (M4) follow.
 
 ## Components
 
@@ -51,6 +51,22 @@ The token is single use and valid for 24 hours (`-ttl` to change).
 | `HAFLEET_BACKUP_KEEP` | `14` | Number of backups to keep |
 | `HAFLEET_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `HAFLEET_INSECURE_COOKIES` | `false` | Set `true` only to use the portal over plain HTTP for local testing |
+| `HAFLEET_PUBLIC_URL` | – | The portal's URL, used for links in notifications |
+| `HAFLEET_DIGEST_TIME` | `07:00` | Local time of the daily summary; `off` disables it |
+| `HAFLEET_TIMEZONE` | `UTC` | Time zone for the digest, e.g. `Europe/Stockholm` |
+| `HAFLEET_REGISTRY_CHECK` | on | `off` stops checking registries for newer images |
+
+Notification channels are enabled by setting their variables:
+
+| Channel | Variables |
+| --- | --- |
+| ntfy | `HAFLEET_NTFY_URL` (topic URL, e.g. `https://ntfy.sh/my-topic`), `HAFLEET_NTFY_TOKEN` |
+| E-mail | `HAFLEET_SMTP_HOST`, `HAFLEET_SMTP_PORT` (587 STARTTLS, 465 TLS), `HAFLEET_SMTP_USERNAME`, `HAFLEET_SMTP_PASSWORD`, `HAFLEET_EMAIL_FROM`, `HAFLEET_EMAIL_TO` (comma separated) |
+| Webhook | `HAFLEET_WEBHOOK_URL`, `HAFLEET_WEBHOOK_SECRET` (sent as a bearer token) |
+| MQTT | `HAFLEET_MQTT_URL` (`mqtt://user:pass@host:1883` or `mqtts://…`), `HAFLEET_MQTT_PREFIX` (default `hafleet`) |
+
+Send a test notification to all channels with
+`curl -X POST -H "Authorization: Bearer $HAFLEET_ADMIN_TOKEN" https://hafleet.example.se/api/v1/notify/test`.
 
 Never copy the database file itself while the server runs; use the files in
 the backup directory.
@@ -61,6 +77,55 @@ Open the server URL and log in with `HAFLEET_ADMIN_TOKEN`. The overview
 lists all hosts, worst first, with online, updates, backup and health
 columns. Each host has a page with what needs attention, packages,
 automatic update settings, versions, containers and backups.
+
+## Alerts and notifications
+
+Every check at warning or critical level opens an alert, and the alert
+closes by itself when the problem is gone. The server re-evaluates all
+hosts every 5 minutes (so silent agents are noticed) and after each report.
+
+- **Critical** alerts notify immediately on all channels, and again when
+  they are resolved.
+- **Warnings** are collected in a daily summary.
+- **Acknowledge** an alert in the portal to silence it until it escalates.
+  **Snooze** silences it for a day or a week; a critical alert notifies
+  again when the snooze ends.
+- Pending security updates only alert after 7 days, since
+  unattended-upgrades normally installs them within a day.
+
+The server also checks, every 6 hours, the Home Assistant release feed
+(to know the latest Core for HA Container hosts and warn when a host is
+more than two monthly releases behind) and the registries of running
+container images (to show when a tag points to a newer image).
+
+### Thresholds per site
+
+Defaults suit most installations. Override them per site; fields left out
+keep the default:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $HAFLEET_ADMIN_TOKEN" \
+  https://hafleet.example.se/api/v1/sites/1/settings \
+  -d '{"offline_crit": "6h", "ha_backup_max_age": "2d", "disk_warn_pct": 20}'
+```
+
+`GET` on the same URL shows the overrides, the effective values and the
+defaults. Available fields: `offline_warn`, `offline_crit`,
+`ha_backup_max_age`, `backup_max_age`, `offsite_max_age`,
+`reboot_warn_after`, `apt_lists_max_age`, `eol_warn_before`,
+`disk_warn_pct`, `disk_crit_pct`, `ha_behind_releases`,
+`security_notify_after`. Durations accept `m`, `h` and `d`.
+
+### MQTT and Home Assistant
+
+With MQTT configured, every notification is published to
+`hafleet/event` and each host keeps a retained summary on
+`hafleet/hosts/<host id>/state`:
+
+```json
+{"host": "ha-familjen", "site": "Familjen", "level": "warn", "open_alerts": 2,
+ "problem": "Low disk space (12% free)", "last_seen": "…", "url": "…"}
+```
 
 ## What the Linux agent checks
 
@@ -166,6 +231,12 @@ Admin endpoints (`Authorization: Bearer $HAFLEET_ADMIN_TOKEN`):
 | `GET /api/v1/hosts` | List hosts with last seen time |
 | `GET /api/v1/hosts/{id}/report` | Latest raw report |
 | `POST /api/v1/hosts/{id}/revoke` | Revoke a host |
+| `GET /api/v1/sites/{id}/settings` | Thresholds: overrides, effective, defaults |
+| `PUT /api/v1/sites/{id}/settings` | Replace a site's threshold overrides |
+| `GET /api/v1/alerts` | Open alerts (`?host=`, `?closed_since=7d`) |
+| `POST /api/v1/alerts/{id}/ack` | Acknowledge (`unack` to undo) |
+| `POST /api/v1/alerts/{id}/snooze` | Snooze: `{"duration": "1d"}` |
+| `POST /api/v1/notify/test` | Send a test notification |
 
 The report format is described in [docs/report-format.md](docs/report-format.md).
 

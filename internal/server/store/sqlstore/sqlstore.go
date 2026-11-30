@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/stamp/hafleet/internal/server/store"
@@ -18,6 +19,12 @@ import (
 
 //go:embed schema.sql
 var schemaV1 string
+
+//go:embed schema_v2.sql
+var schemaV2 string
+
+// latestVersion is the schema version this server writes.
+const latestVersion = 2
 
 // Store is a SQLite-backed store.Store.
 type Store struct {
@@ -68,14 +75,28 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	if version == 0 {
-		if _, err := s.db.ExecContext(ctx, schemaV1); err != nil {
-			return fmt.Errorf("apply schema v1: %w", err)
-		}
-		version = 1
-	}
-	if version != 1 {
+	if version > latestVersion {
 		return fmt.Errorf("database schema version %d is newer than this server supports", version)
+	}
+	for _, m := range []struct {
+		version int
+		sql     string
+	}{{1, schemaV1}, {2, schemaV2}} {
+		if version >= m.version {
+			continue
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, m.sql); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("apply schema v%d: %w", m.version, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("apply schema v%d: %w", m.version, err)
+		}
+		version = m.version
 	}
 	return nil
 }
@@ -260,6 +281,154 @@ func (s *Store) PruneReports(ctx context.Context, cutoff time.Time) (int64, erro
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+func (s *Store) SiteSettings(ctx context.Context, siteID int64) ([]byte, error) {
+	var exists int
+	if err := s.db.QueryRowContext(ctx, "SELECT 1 FROM sites WHERE id = ?", siteID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	var b []byte
+	err := s.db.QueryRowContext(ctx, "SELECT settings FROM site_settings WHERE site_id = ?", siteID).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return b, err
+}
+
+func (s *Store) SetSiteSettings(ctx context.Context, siteID int64, b []byte, now time.Time) error {
+	var exists int
+	if err := s.db.QueryRowContext(ctx, "SELECT 1 FROM sites WHERE id = ?", siteID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO site_settings (site_id, settings, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(site_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`,
+		siteID, b, ts(now))
+	return err
+}
+
+func nullTS(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return ts(*t)
+}
+
+func fromNullTS(n sql.NullInt64) *time.Time {
+	if !n.Valid {
+		return nil
+	}
+	t := fromTS(n.Int64)
+	return &t
+}
+
+const alertColumns = "id, host_id, key, area, level, title, detail, opened_at, updated_at, closed_at, acked_at, snoozed_until, notified_level, notified_at"
+
+func scanAlert(sc interface{ Scan(...any) error }) (store.Alert, error) {
+	var a store.Alert
+	var opened, updated int64
+	var closed, acked, snoozed, notified sql.NullInt64
+	if err := sc.Scan(&a.ID, &a.HostID, &a.Key, &a.Area, &a.Level, &a.Title, &a.Detail,
+		&opened, &updated, &closed, &acked, &snoozed, &a.NotifiedLevel, &notified); err != nil {
+		return store.Alert{}, err
+	}
+	a.OpenedAt, a.UpdatedAt = fromTS(opened), fromTS(updated)
+	a.ClosedAt, a.AckedAt, a.SnoozedUntil, a.NotifiedAt = fromNullTS(closed), fromNullTS(acked), fromNullTS(snoozed), fromNullTS(notified)
+	return a, nil
+}
+
+func (s *Store) SaveAlert(ctx context.Context, a store.Alert) (store.Alert, error) {
+	if a.ID == 0 {
+		res, err := s.db.ExecContext(ctx,
+			`INSERT INTO alerts (host_id, key, area, level, title, detail, opened_at, updated_at, closed_at, acked_at, snoozed_until, notified_level, notified_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			a.HostID, a.Key, a.Area, a.Level, a.Title, a.Detail, ts(a.OpenedAt), ts(a.UpdatedAt),
+			nullTS(a.ClosedAt), nullTS(a.AckedAt), nullTS(a.SnoozedUntil), a.NotifiedLevel, nullTS(a.NotifiedAt))
+		if err != nil {
+			if strings.Contains(err.Error(), "FOREIGN KEY") {
+				return store.Alert{}, store.ErrNotFound
+			}
+			return store.Alert{}, fmt.Errorf("insert alert: %w", err)
+		}
+		a.ID, err = res.LastInsertId()
+		return a, err
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE alerts SET level = ?, title = ?, detail = ?, updated_at = ?, closed_at = ?, acked_at = ?,
+		 snoozed_until = ?, notified_level = ?, notified_at = ? WHERE id = ?`,
+		a.Level, a.Title, a.Detail, ts(a.UpdatedAt), nullTS(a.ClosedAt), nullTS(a.AckedAt),
+		nullTS(a.SnoozedUntil), a.NotifiedLevel, nullTS(a.NotifiedAt), a.ID)
+	if err != nil {
+		return store.Alert{}, fmt.Errorf("update alert: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.Alert{}, store.ErrNotFound
+	}
+	return a, nil
+}
+
+func (s *Store) GetAlert(ctx context.Context, id int64) (store.Alert, error) {
+	a, err := scanAlert(s.db.QueryRowContext(ctx, "SELECT "+alertColumns+" FROM alerts WHERE id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.Alert{}, store.ErrNotFound
+	}
+	return a, err
+}
+
+func (s *Store) ListAlerts(ctx context.Context, f store.AlertFilter) ([]store.Alert, error) {
+	q := "SELECT " + alertColumns + " FROM alerts WHERE 1=1"
+	var args []any
+	if f.HostID != "" {
+		q += " AND host_id = ?"
+		args = append(args, f.HostID)
+	}
+	if f.OpenOnly || f.ClosedSince.IsZero() {
+		q += " AND closed_at IS NULL"
+	} else {
+		q += " AND (closed_at IS NULL OR closed_at >= ?)"
+		args = append(args, ts(f.ClosedSince))
+	}
+	q += " ORDER BY id DESC"
+	if f.Limit > 0 {
+		q += " LIMIT ?"
+		args = append(args, f.Limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.Alert
+	for rows.Next() {
+		a, err := scanAlert(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetKV(ctx context.Context, key string) ([]byte, error) {
+	var b []byte
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM kv WHERE key = ?", key).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	return b, err
+}
+
+func (s *Store) SetKV(ctx context.Context, key string, value []byte, now time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, ts(now))
+	return err
 }
 
 // Backup writes a consistent snapshot with VACUUM INTO. The target file

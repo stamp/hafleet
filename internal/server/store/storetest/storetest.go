@@ -16,6 +16,8 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("EnrollFlow", func(t *testing.T) { testEnroll(t, newStore(t)) })
 	t.Run("Reports", func(t *testing.T) { testReports(t, newStore(t)) })
 	t.Run("Revoke", func(t *testing.T) { testRevoke(t, newStore(t)) })
+	t.Run("Alerts", func(t *testing.T) { testAlerts(t, newStore(t)) })
+	t.Run("SettingsAndKV", func(t *testing.T) { testSettingsKV(t, newStore(t)) })
 }
 
 var t0 = time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
@@ -146,5 +148,95 @@ func testRevoke(t *testing.T, s store.Store) {
 	}
 	if err := s.RevokeHost(ctx, "nope"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("revoke unknown: %v", err)
+	}
+}
+
+func testAlerts(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	enrolledHost(t, s, "a")
+	enrolledHost(t, s, "b")
+
+	if _, err := s.SaveAlert(ctx, store.Alert{HostID: "missing", Key: "k", Area: "x", Title: "t", OpenedAt: t0, UpdatedAt: t0}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("alert for missing host: %v", err)
+	}
+	a1, err := s.SaveAlert(ctx, store.Alert{HostID: "a", Key: "disk", Area: "health", Level: 2, Title: "Low disk", OpenedAt: t0, UpdatedAt: t0})
+	if err != nil || a1.ID == 0 {
+		t.Fatalf("save: %+v %v", a1, err)
+	}
+	a2, _ := s.SaveAlert(ctx, store.Alert{HostID: "b", Key: "offline", Area: "online", Level: 3, Title: "Silent", OpenedAt: t0, UpdatedAt: t0})
+
+	snooze := t0.Add(24 * time.Hour)
+	a1.Level, a1.NotifiedLevel, a1.NotifiedAt, a1.SnoozedUntil, a1.UpdatedAt = 3, 3, &t0, &snooze, t0.Add(time.Minute)
+	if _, err := s.SaveAlert(ctx, a1); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetAlert(ctx, a1.ID)
+	if err != nil || got.Level != 3 || got.NotifiedLevel != 3 || got.SnoozedUntil == nil || !got.SnoozedUntil.Equal(snooze) || got.ClosedAt != nil {
+		t.Fatalf("get = %+v %v", got, err)
+	}
+	if _, err := s.GetAlert(ctx, 9999); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing alert: %v", err)
+	}
+
+	open, _ := s.ListAlerts(ctx, store.AlertFilter{})
+	if len(open) != 2 || open[0].ID != a2.ID {
+		t.Fatalf("open alerts newest first = %+v", open)
+	}
+	if forA, _ := s.ListAlerts(ctx, store.AlertFilter{HostID: "a"}); len(forA) != 1 {
+		t.Fatalf("filter by host = %+v", forA)
+	}
+
+	closed := t0.Add(time.Hour)
+	a2.ClosedAt = &closed
+	if _, err := s.SaveAlert(ctx, a2); err != nil {
+		t.Fatal(err)
+	}
+	if open, _ := s.ListAlerts(ctx, store.AlertFilter{OpenOnly: true}); len(open) != 1 {
+		t.Fatalf("open after close = %+v", open)
+	}
+	if all, _ := s.ListAlerts(ctx, store.AlertFilter{ClosedSince: t0}); len(all) != 2 {
+		t.Fatalf("closed since = %+v", all)
+	}
+	if all, _ := s.ListAlerts(ctx, store.AlertFilter{ClosedSince: t0.Add(2 * time.Hour)}); len(all) != 1 {
+		t.Fatalf("closed before cutoff included = %+v", all)
+	}
+	// A closed alert can be reopened as a new alert with the same key.
+	if _, err := s.SaveAlert(ctx, store.Alert{HostID: "b", Key: "offline", Area: "online", Level: 3, Title: "Silent", OpenedAt: closed, UpdatedAt: closed}); err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if lim, _ := s.ListAlerts(ctx, store.AlertFilter{Limit: 1}); len(lim) != 1 {
+		t.Fatalf("limit = %+v", lim)
+	}
+}
+
+func testSettingsKV(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	site, _ := s.CreateSite(ctx, "familjen", t0)
+	if b, err := s.SiteSettings(ctx, site.ID); err != nil || len(b) != 0 {
+		t.Fatalf("empty settings = %q %v", b, err)
+	}
+	if err := s.SetSiteSettings(ctx, site.ID, []byte(`{"disk_warn_pct":20}`), t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSiteSettings(ctx, site.ID, []byte(`{"disk_warn_pct":25}`), t0); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := s.SiteSettings(ctx, site.ID); string(b) != `{"disk_warn_pct":25}` {
+		t.Fatalf("settings = %s", b)
+	}
+	if err := s.SetSiteSettings(ctx, 9999, nil, t0); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("settings for missing site: %v", err)
+	}
+	if _, err := s.SiteSettings(ctx, 9999); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("get settings for missing site: %v", err)
+	}
+
+	if _, err := s.GetKV(ctx, "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing kv: %v", err)
+	}
+	_ = s.SetKV(ctx, "x", []byte("1"), t0)
+	_ = s.SetKV(ctx, "x", []byte("2"), t0)
+	if v, err := s.GetKV(ctx, "x"); err != nil || string(v) != "2" {
+		t.Fatalf("kv = %q %v", v, err)
 	}
 }
