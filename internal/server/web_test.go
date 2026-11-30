@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stamp/hafleet/internal/report"
+	"github.com/stamp/hafleet/internal/server/status"
 	"github.com/stamp/hafleet/internal/server/store"
 	"github.com/stamp/hafleet/internal/server/store/memstore"
 )
@@ -201,5 +202,41 @@ func TestPortalHostActions(t *testing.T) {
 	}
 	if resp, _ := c.PostForm(srv.URL+"/hosts/h_missing/rotate", nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("missing host: %d", resp.StatusCode)
+	}
+}
+
+func TestAcknowledgedAlertsDoNotColourHost(t *testing.T) {
+	srv, st, now := portalEnv(t)
+	hostID := seed(t, st, now)
+	c := login(t, srv.URL)
+	ctx := context.Background()
+
+	_, page := get(t, c, srv.URL+"/")
+	if !strings.Contains(page, `class="host warn"`) && !strings.Contains(page, `class="host crit"`) {
+		t.Fatalf("seeded host is not flagged:\n%s", page)
+	}
+
+	// Acknowledge every warning the host has.
+	raw, received, _ := st.LatestReport(ctx, hostID)
+	var rep report.Report
+	_ = json.Unmarshal(raw, &rep)
+	acked := now.Add(-time.Minute)
+	for _, chk := range status.Evaluate(&rep, received, now).Checks {
+		if chk.Level < status.Warn {
+			continue
+		}
+		if _, err := st.SaveAlert(ctx, store.Alert{HostID: hostID, Key: chk.Key, Area: string(chk.Area), Level: int(chk.Level),
+			Title: chk.Title, OpenedAt: now.Add(-time.Hour), UpdatedAt: now, AckedAt: &acked}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, page = get(t, c, srv.URL+"/")
+	if strings.Contains(page, `class="host warn"`) || strings.Contains(page, `class="host crit"`) {
+		t.Fatalf("acknowledged host still flagged:\n%s", page)
+	}
+	_, page = get(t, c, srv.URL+"/hosts/"+hostID)
+	if !strings.Contains(page, "Acknowledged and snoozed") || !strings.Contains(page, "Unsilence") {
+		t.Fatalf("host page without acknowledged section:\n%s", page)
 	}
 }

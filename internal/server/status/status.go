@@ -52,6 +52,10 @@ type Check struct {
 	Level  Level
 	Title  string
 	Detail string
+	// Silenced is set by the server when the check's alert is acknowledged
+	// or snoozed. The level stays (alerts keep tracking it), but the
+	// check no longer colours the host.
+	Silenced bool
 }
 
 // Host is the evaluated status of one host.
@@ -62,11 +66,12 @@ type Host struct {
 	Backup  string
 }
 
-// Worst returns the highest level among checks in area ("" = all).
+// Worst returns the highest level among checks in area ("" = all) that
+// are not silenced.
 func (h Host) Worst(area Area) Level {
 	worst := OK
 	for _, c := range h.Checks {
-		if (area == "" || c.Area == area) && c.Level > worst {
+		if (area == "" || c.Area == area) && !c.Silenced && c.Level > worst {
 			worst = c.Level
 		}
 	}
@@ -77,7 +82,7 @@ func (h Host) Worst(area Area) Level {
 func (h Host) Top(area Area) string {
 	var best *Check
 	for i, c := range h.Checks {
-		if c.Area == area && c.Level > OK && (best == nil || c.Level > best.Level) {
+		if c.Area == area && !c.Silenced && c.Level > OK && (best == nil || c.Level > best.Level) {
 			best = &h.Checks[i]
 		}
 	}
@@ -87,16 +92,30 @@ func (h Host) Top(area Area) string {
 	return best.Title
 }
 
-// Problems returns checks above OK, worst first.
-func (h Host) Problems() []Check {
+// Problems returns checks above OK that are not silenced, worst first.
+func (h Host) Problems() []Check { return h.problems(false) }
+
+// SilencedProblems returns the acknowledged or snoozed checks, worst first.
+func (h Host) SilencedProblems() []Check { return h.problems(true) }
+
+func (h Host) problems(silenced bool) []Check {
 	var out []Check
 	for _, c := range h.Checks {
-		if c.Level > OK {
+		if c.Level > OK && c.Silenced == silenced {
 			out = append(out, c)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Level > out[j].Level })
 	return out
+}
+
+// Silence marks the checks with the given keys as silenced.
+func (h *Host) Silence(keys map[string]bool) {
+	for i := range h.Checks {
+		if keys[h.Checks[i].Key] {
+			h.Checks[i].Silenced = true
+		}
+	}
 }
 
 func (h *Host) add(area Area, key string, level Level, title, detail string) {
