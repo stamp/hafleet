@@ -815,7 +815,6 @@ func (s *Server) alertsPage(w http.ResponseWriter, r *http.Request) {
 		lanes = append(lanes, laneView{ID: row.Host.ID, Name: row.Host.DisplayName(), Spans: spans})
 	}
 
-	type key struct{ k string }
 	rowsByKey := map[string]*alertMatrixRow{}
 	var order []string
 	var colHosts []hostRow

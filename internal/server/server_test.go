@@ -110,8 +110,6 @@ func (e *env) enroll(kind string) (string, []byte) {
 	return er.HostID, secret
 }
 
-func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
-
 func validReport(kind string, now time.Time) []byte {
 	b, _ := json.Marshal(report.Report{
 		Schema:      report.SchemaVersion,
