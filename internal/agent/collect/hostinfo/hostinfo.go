@@ -69,10 +69,11 @@ func (c Collector) Collect(_ context.Context, r *report.Report) error {
 		}
 	}
 
-	if pct, err := diskFreePct(c.Root); err != nil {
+	if pct, total, free, err := diskUsage(c.Root); err != nil {
 		errs = append(errs, fmt.Errorf("disk: %w", err))
 	} else {
 		r.Health.DiskFreePct = &pct
+		r.Health.DiskTotalBytes, r.Health.DiskFreeBytes = total, free
 	}
 	return errors.Join(errs...)
 }

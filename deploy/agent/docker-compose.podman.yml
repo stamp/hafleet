@@ -26,8 +26,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      HAFLEET_SERVER: ${HAFLEET_SERVER}
-      HAFLEET_ENROLL_TOKEN: ${ENROLL_TOKEN}
+      HAFLEET_ENROLL: ${HAFLEET_ENROLL} # only used on first start
       DOCKER_HOST: tcp://socket-proxy:2375
     volumes:
       - /:/host:ro

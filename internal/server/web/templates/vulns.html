@@ -1,4 +1,4 @@
-{{template "head" "Vulnerabilities"}}
+{{template "head" .}}
 <h1>Vulnerabilities</h1>
 {{if not .Enabled}}
 <div class="card">
@@ -13,14 +13,14 @@ Suppress false positives in Dependency-Track; they disappear here on the next re
 <div class="card"><p>No vulnerabilities found.</p></div>
 {{else}}
 <section class="card">
-  <div class="scroll"><table>
+  <div class="scroll"><table class="t">
     <thead><tr><th>Vulnerability</th><th>Component</th><th>Hosts</th></tr></thead>
     <tbody>
     {{range .Rows}}<tr>
       <td class="nowrap"><a href="{{vulnurl .Vuln.ID}}" rel="noopener" target="_blank">{{.Vuln.ID}}</a><br>
-        <span class="sev {{sevclass .Vuln.Severity}}">{{.Vuln.Severity}}</span>{{if .Vuln.CVSS}} <span class="muted small">{{printf "%.1f" .Vuln.CVSS}}</span>{{end}}</td>
-      <td>{{.Vuln.Component}} <span class="muted">{{.Vuln.Version}}</span>{{range .Where}}<span class="sub mono">{{.}}</span>{{end}}</td>
-      <td>{{range $i, $h := .Hosts}}{{if $i}}, {{end}}<a href="/hosts/{{$h.ID}}" title="{{$h.Hostname}}">{{$h.SiteName}}</a>{{end}}</td>
+        <span class="chip {{sevclass .Vuln.Severity}}">{{.Vuln.Severity}}</span>{{if .Vuln.CVSS}} <span class="muted small">{{printf "%.1f" .Vuln.CVSS}}</span>{{end}}</td>
+      <td>{{.Vuln.Component}} <span class="muted">{{.Vuln.Version}}</span>{{range .Where}}<br><span class="sub mono">{{.}}</span>{{end}}</td>
+      <td>{{range $i, $h := .Hosts}}{{if $i}}, {{end}}<a href="/hosts/{{$h.ID}}" title="{{$h.Hostname}}">{{$h.DisplayName}}</a>{{end}}</td>
     </tr>{{end}}
     </tbody>
   </table></div>

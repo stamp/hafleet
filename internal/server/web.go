@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"html/template"
 	"io/fs"
@@ -42,15 +41,6 @@ const (
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"level": func(l status.Level) string { return l.String() },
-	"since": func(now, t time.Time) string {
-		if t.IsZero() {
-			return "never"
-		}
-		if a := status.Age(now.Sub(t)); a != "now" {
-			return a + " ago"
-		}
-		return "just now"
-	},
 	"ts": func(t *time.Time) string {
 		if t == nil || t.IsZero() {
 			return "–"
@@ -95,7 +85,24 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"silenced": func(a store.Alert, now time.Time) bool {
 		return a.AckedAt != nil || (a.SnoozedUntil != nil && now.Before(*a.SnoozedUntil))
 	},
-	"join": strings.Join,
+	"join":   strings.Join,
+	"plural": plural,
+	"add":    func(a, b int) int { return a + b },
+	"ternary": func(c bool, a, b string) string {
+		if c {
+			return a
+		}
+		return b
+	},
+	"since": since,
+	"axis": func(now time.Time) map[string]string {
+		start := now.Add(-timelineDays * 24 * time.Hour)
+		return map[string]string{
+			"Start": start.Format("2 Jan"),
+			"Mid1":  start.Add(timelineDays * 24 * time.Hour / 3).Format("2 Jan"),
+			"Mid2":  start.Add(timelineDays * 24 * time.Hour * 2 / 3).Format("2 Jan"),
+		}
+	},
 }).ParseFS(templateFS, "web/templates/*.html"))
 
 func (s *Server) webRoutes(mux *http.ServeMux) {
@@ -105,18 +112,25 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("POST /logout-all", s.session(s.sameOrigin(s.logoutAll)))
-	mux.HandleFunc("GET /{$}", s.session(s.overview))
-	mux.HandleFunc("GET /hosts/{id}", s.session(s.hostPage))
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/static/favicon.ico", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /{$}", s.session(s.fleetPage))
+	mux.HandleFunc("GET /versions", s.session(s.versionsPage))
 	mux.HandleFunc("GET /alerts", s.session(s.alertsPage))
 	mux.HandleFunc("GET /vulnerabilities", s.session(s.vulnsPage))
+	mux.HandleFunc("GET /settings", s.session(s.settingsPage))
+	mux.HandleFunc("GET /hosts/new", s.session(s.addHostPage))
+	mux.HandleFunc("POST /hosts/new", s.session(s.sameOrigin(s.addHostForm)))
+	mux.HandleFunc("GET /hosts/new/{tid}", s.session(s.addHostDonePage))
+	mux.HandleFunc("GET /hosts/{id}", s.session(s.hostPage))
+	mux.HandleFunc("POST /hosts/{id}", s.session(s.sameOrigin(s.hostEditForm)))
 	mux.HandleFunc("POST /alerts/{id}/{action}", s.session(s.sameOrigin(s.alertForm)))
 	mux.HandleFunc("POST /hosts/{id}/rotate", s.session(s.sameOrigin(s.hostAction)))
 	mux.HandleFunc("POST /hosts/{id}/revoke", s.session(s.sameOrigin(s.hostAction)))
-	mux.HandleFunc("GET /sites", s.session(s.sitesPage))
-	mux.HandleFunc("POST /sites", s.session(s.sameOrigin(s.siteCreateForm)))
-	mux.HandleFunc("POST /sites/{id}/rename", s.session(s.sameOrigin(s.siteRenameForm)))
-	mux.HandleFunc("POST /sites/{id}/tokens", s.session(s.sameOrigin(s.siteTokenForm)))
-	mux.HandleFunc("POST /sites/{id}/tokens/{tid}/delete", s.session(s.sameOrigin(s.siteTokenDeleteForm)))
+	mux.HandleFunc("POST /settings/tags", s.session(s.sameOrigin(s.tagForm)))
+	mux.HandleFunc("POST /settings/tags/{id}/{action}", s.session(s.sameOrigin(s.tagForm)))
+	mux.HandleFunc("POST /settings/tokens/{tid}/delete", s.session(s.sameOrigin(s.tokenDeleteForm)))
 }
 
 // --- sessions --------------------------------------------------------------
@@ -190,11 +204,45 @@ func (s *Server) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "same-origin")
 	if err := templates.ExecuteTemplate(w, name, data); err != nil {
 		s.log.Error("render", "template", name, "err", err)
 	}
+}
+
+// page renders a portal page with the data every page needs: title, the
+// active menu entry and the open alert count for the menu badge.
+func (s *Server) page(w http.ResponseWriter, r *http.Request, tmpl, title, nav string, data map[string]any) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["Title"], data["Nav"], data["Version"] = title, nav, version.Version
+	if _, ok := data["Now"]; !ok {
+		data["Now"] = s.now()
+	}
+	n, crit := s.activeAlertCount(r.Context())
+	data["AlertCount"], data["AlertCrit"] = n, crit
+	s.render(w, tmpl, data)
+}
+
+// activeAlertCount counts open alerts that are not silenced, on hosts
+// that are not revoked.
+func (s *Server) activeAlertCount(ctx context.Context) (n int, crit bool) {
+	open, err := s.store.ListAlerts(ctx, store.AlertFilter{OpenOnly: true})
+	if err != nil {
+		return 0, false
+	}
+	now := s.now()
+	for _, a := range open {
+		if a.AckedAt != nil || (a.SnoozedUntil != nil && now.Before(*a.SnoozedUntil)) {
+			continue
+		}
+		n++
+		crit = crit || a.Level >= int(status.Crit)
+	}
+	return n, crit
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -262,121 +310,13 @@ func (s *Server) logoutAll(w http.ResponseWriter, r *http.Request) {
 // --- pages -----------------------------------------------------------------
 
 type hostRow struct {
-	Host       store.HostSummary
-	Report     *report.Report
-	Status     status.Host
-	Received   time.Time
-	Thresholds status.Thresholds
-	Vulns      []status.Vuln
-}
-
-func (s *Server) loadHost(r *http.Request, h store.HostSummary) hostRow {
-	return s.evaluate(r.Context(), h)
-}
-
-func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
-	hosts, err := s.store.ListHosts(r.Context())
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	rows := make([]hostRow, 0, len(hosts))
-	counts := map[string]int{}
-	for _, h := range hosts {
-		row := s.loadHost(r, h)
-		counts[row.Status.Worst("").String()]++
-		rows = append(rows, row)
-	}
-	// Worst first, then by site and hostname.
-	sort.SliceStable(rows, func(i, j int) bool {
-		wi, wj := rows[i].Status.Worst(""), rows[j].Status.Worst("")
-		if wi != wj {
-			return wi > wj
-		}
-		if rows[i].Host.SiteName != rows[j].Host.SiteName {
-			return rows[i].Host.SiteName < rows[j].Host.SiteName
-		}
-		return rows[i].Host.Hostname < rows[j].Host.Hostname
-	})
-	s.render(w, "overview.html", map[string]any{
-		"Rows": rows, "Counts": counts, "Now": s.now(), "Version": version.Version,
-		"Areas": []status.Area{status.AreaOnline, status.AreaUpdates, status.AreaBackup, status.AreaHealth},
-	})
-}
-
-func (s *Server) hostPage(w http.ResponseWriter, r *http.Request) {
-	h, err := s.store.GetHost(r.Context(), r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	siteName := ""
-	if sites, err := s.store.ListSites(r.Context()); err == nil {
-		for _, st := range sites {
-			if st.ID == h.SiteID {
-				siteName = st.Name
-			}
-		}
-	}
-	row := s.loadHost(r, store.HostSummary{Host: h, SiteName: siteName})
-
-	groups := map[string][]report.Component{}
-	if row.Report != nil {
-		for _, c := range row.Report.Components {
-			groups[c.Type] = append(groups[c.Type], c)
-		}
-	}
-	byKey := map[string]store.Alert{}
-	if open, err := s.store.ListAlerts(r.Context(), store.AlertFilter{HostID: h.ID, OpenOnly: true}); err == nil {
-		for _, a := range open {
-			byKey[a.Key] = a
-		}
-	}
-	var rawJSON string
-	if row.Report != nil {
-		b, _ := json.MarshalIndent(row.Report, "", "  ")
-		rawJSON = string(b)
-	}
-	s.render(w, "host.html", map[string]any{
-		"Row": row, "Now": s.now(), "Version": version.Version, "Groups": groups, "Raw": rawJSON, "Alerts": byKey,
-	})
-}
-
-type alertRow struct {
-	Alert store.Alert
-	Host  store.HostSummary
-}
-
-func (s *Server) alertsPage(w http.ResponseWriter, r *http.Request) {
-	hosts, err := s.store.ListHosts(r.Context())
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	byID := map[string]store.HostSummary{}
-	for _, h := range hosts {
-		byID[h.ID] = h
-	}
-	list, err := s.store.ListAlerts(r.Context(), store.AlertFilter{ClosedSince: s.now().Add(-7 * 24 * time.Hour), Limit: 500})
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	var open, closed []alertRow
-	for _, a := range list {
-		row := alertRow{Alert: a, Host: byID[a.HostID]}
-		if a.ClosedAt == nil {
-			open = append(open, row)
-		} else {
-			closed = append(closed, row)
-		}
-	}
-	sort.SliceStable(open, func(i, j int) bool { return open[i].Alert.Level > open[j].Alert.Level })
-	s.render(w, "alerts.html", map[string]any{"Open": open, "Closed": closed, "Now": s.now(), "Version": version.Version})
+	Host          store.HostSummary
+	Report        *report.Report
+	Status        status.Host
+	Received      time.Time
+	Thresholds    status.Thresholds
+	Vulns         []status.Vuln
+	RemoteDigests map[string]string
 }
 
 func (s *Server) alertForm(w http.ResponseWriter, r *http.Request) {
@@ -447,8 +387,8 @@ func (s *Server) vulnsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		return list[i].Vuln.ID < list[j].Vuln.ID
 	})
-	s.render(w, "vulns.html", map[string]any{
-		"Rows": list, "All": all, "Enabled": s.cfg.DTrack != nil, "Version": version.Version,
+	s.page(w, r, "vulns.html", "Vulnerabilities", "vulns", map[string]any{
+		"Rows": list, "All": all, "Enabled": s.cfg.DTrack != nil,
 	})
 }
 

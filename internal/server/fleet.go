@@ -33,25 +33,9 @@ type registryEntry struct {
 	Error     string    `json:"error,omitempty"`
 }
 
-// thresholds returns a site's effective thresholds.
-func (s *Server) thresholds(ctx context.Context, siteID int64) status.Thresholds {
-	b, err := s.store.SiteSettings(ctx, siteID)
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			s.log.Warn("load site settings", "site", siteID, "err", err)
-		}
-		return status.Defaults
-	}
-	th, err := status.Merge(b)
-	if err != nil {
-		s.log.Warn("invalid site settings, using defaults", "site", siteID, "err", err)
-	}
-	return th
-}
-
 // evalContext gathers what the server knows beyond the report itself.
 func (s *Server) evalContext(ctx context.Context, h store.HostSummary, rep *report.Report) status.Context {
-	th := s.thresholds(ctx, h.SiteID)
+	th := s.thresholds(ctx, h.Host)
 	c := status.Context{Thresholds: &th}
 	if b, err := s.store.GetKV(ctx, kvReleases); err == nil {
 		_ = json.Unmarshal(b, &c.Releases)
@@ -90,6 +74,7 @@ func (s *Server) evaluate(ctx context.Context, h store.HostSummary) hostRow {
 	row.Status = status.EvaluateWith(row.Report, row.Received, s.now(), ec)
 	row.Thresholds = *ec.Thresholds
 	row.Vulns = ec.Vulns
+	row.RemoteDigests = ec.RemoteDigests
 	if h.Revoked {
 		row.Status.Checks = append(row.Status.Checks, status.Check{Area: status.AreaOnline, Key: "revoked", Level: status.Info, Title: "Host revoked"})
 	}
@@ -147,7 +132,7 @@ func (s *Server) SyncAll(ctx context.Context) {
 			s.log.Error("sync host", "host", h.ID, "err", err)
 		}
 	}
-	if err := s.alerts.SendDigest(ctx, func(siteID int64) status.Thresholds { return s.thresholds(ctx, siteID) }); err != nil {
+	if err := s.alerts.SendDigest(ctx, func(h store.Host) status.Thresholds { return s.thresholds(ctx, h) }); err != nil {
 		s.log.Error("daily digest", "err", err)
 	}
 }

@@ -1,5 +1,5 @@
 # hafleet agent for a Linux host with Docker.
-# Copy .env.example to .env, set HAFLEET_SERVER and ENROLL_TOKEN, then:
+# Copy .env.example to .env, set HAFLEET_ENROLL to the onboarding link, then:
 #   docker compose up -d
 services:
   # Only read access to the Docker API. Access to the raw socket is root on
@@ -25,8 +25,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      HAFLEET_SERVER: ${HAFLEET_SERVER}
-      HAFLEET_ENROLL_TOKEN: ${ENROLL_TOKEN} # only used on first start
+      HAFLEET_ENROLL: ${HAFLEET_ENROLL} # only used on first start
       DOCKER_HOST: tcp://socket-proxy:2375
       # Optional, for Home Assistant Container: base URL and a long-lived token.
       HAFLEET_HA_URL: ${HA_URL:-}

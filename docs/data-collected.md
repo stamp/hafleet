@@ -16,7 +16,7 @@ installation:
 | Updates | How many system packages have updates, the names of packages with security updates, whether automatic updates and automatic restarts are on, whether a restart is needed |
 | Home Assistant | Versions of Home Assistant, the Supervisor, the operating system and apps; update entities (for example ESPHome firmware) and whether updates are available; open repair notices |
 | Containers | Name, image, version and whether each container starts again after a restart |
-| Backups | When the last backup succeeded, whether the last attempt failed, and where backups are stored (for example "local" or "Google Drive") |
+| Backups | When the last backup succeeded, whether the last attempt failed, where backups are stored (for example "local" or "Google Drive"), and how many and how large they are |
 
 If vulnerability scanning is enabled, once a day the agent also sends a
 list of the software packages installed on the machine (a "software bill

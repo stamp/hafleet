@@ -42,18 +42,21 @@ Then open Dependency-Track once and change its default `admin`/`admin`
 password. The compose file pins Dependency-Track 4.14: version 5 needs
 PostgreSQL and does not upgrade in place.
 
-Create a site and an enrollment token for it under **Sites** in the
-portal. The token is shown once, together with the settings to paste into
-the agent, and is single use. Unused tokens are listed per site and can be
-deleted. The same works from the command line:
+Add a host with **+ Add host** in the portal: give it a name (what you
+call it, e.g. *Mormor*; the hostname is often just `homeassistant`) and
+optional tags, and you get an onboarding link such as
+`https://agent.hafleet.example.se/e/<code>`. The link carries the agent
+address and a single-use code, so it is the only thing the agent needs.
+The page shows it with a copy button and ready-made instructions for Home
+Assistant OS, Docker and Podman, and moves on by itself when the agent
+reports. Unused links are listed under **Settings** and can be deleted. The
+same works from the command line:
 
 ```sh
-docker compose exec hafleet hafleet-server site create familjen
-docker compose exec hafleet hafleet-server token create -site 1
+docker compose exec hafleet hafleet-server token create -name Mormor -tag Familj
 ```
 
-The portal shows hosts by site name first, since the hostname is often
-just `homeassistant`.
+Names and tags can be changed on the host page later.
 
 ### Server configuration
 
@@ -69,7 +72,7 @@ just `homeassistant`.
 | `HAFLEET_BACKUP_KEEP` | `14` | Number of backups to keep |
 | `HAFLEET_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `HAFLEET_INSECURE_COOKIES` | `false` | `true` lets you log in over plain HTTP (local testing). Without it the browser drops the Secure session cookie on HTTP, and the login page says so |
-| `HAFLEET_AGENT_URL` | `HAFLEET_PUBLIC_URL` | Server address shown in the agent settings next to a new enrollment token; set it when agents use a separate domain |
+| `HAFLEET_AGENT_URL` | `HAFLEET_PUBLIC_URL` | Address agents reach the server on, used in onboarding links; set it when agents use a separate domain |
 | `HAFLEET_TRUSTED_PROXIES` | – | Reverse proxies whose `X-Forwarded-For` is trusted, as CIDRs or `private`. Used for client addresses in logs and login limits |
 | `HAFLEET_PUBLIC_URL` | – | The portal's URL, used for links in notifications |
 | `HAFLEET_DIGEST_TIME` | `07:00` | Local time of the daily summary; `off` disables it |
@@ -97,10 +100,24 @@ the backup directory.
 
 ## Portal
 
-Open the server URL and log in with `HAFLEET_ADMIN_TOKEN`. The overview
-lists all hosts, worst first, with online, updates, backup and health
-columns. Each host has a page with what needs attention, packages,
-automatic update settings, versions, containers and backups.
+Open the server URL and log in with `HAFLEET_ADMIN_TOKEN`.
+
+- **Fleet** lists all hosts, worst first, with online, updates, backup and
+  health columns, summary tiles and a tag filter.
+- **Versions** is a matrix of software (rows) by host (columns). Only the
+  digits that differ are highlighted, coloured by change: major red, minor
+  orange, patch blue. Filter by tag, group rows, or show only differences.
+- **Alerts** shows a 14-day timeline per host and a matrix of alert types
+  by host; acknowledged alerts are hidden unless you ask for them.
+- Each **host page** has status tiles, what needs attention, software with
+  version changes, backups per destination (size, count and a square per
+  week), free disk in GB, a 14-day timeline of reports, updates, backups
+  and alerts, and vulnerability counts.
+
+Filters are kept in the browser (localStorage), per page.
+
+Hosts have a name and any number of **tags** (e.g. *Familj*, *Kund*).
+Tags are for filtering and for thresholds; manage them under **Settings**.
 
 ## Alerts and notifications
 
@@ -150,23 +167,27 @@ Host SBOMs leave out virtual file systems, container storage, home
 directories, logs and caches; set `HAFLEET_HOST_SBOM=off` on an agent to
 skip them.
 
-### Thresholds per site
+### Thresholds per tag
 
-Defaults suit most installations. Override them per site; fields left out
-keep the default:
+Defaults suit most installations. Override them per tag; fields left out
+keep the default. A host with several tags gets each tag's overrides
+applied in tag-name order, so the last one wins where they overlap:
 
 ```sh
 curl -X PUT -H "Authorization: Bearer $HAFLEET_ADMIN_TOKEN" \
-  https://hafleet.example.se/api/v1/sites/1/settings \
-  -d '{"offline_crit": "6h", "ha_backup_max_age": "2d", "disk_warn_pct": 20}'
+  https://hafleet.example.se/api/v1/tags/1/settings \
+  -d '{"offline_crit": "6h", "ha_backup_max_age": "2d", "disk_warn_gb": 6}'
 ```
 
 `GET` on the same URL shows the overrides, the effective values and the
 defaults. Available fields: `offline_warn`, `offline_crit`,
 `ha_backup_max_age`, `backup_max_age`, `offsite_max_age`,
 `reboot_warn_after`, `apt_lists_max_age`, `eol_warn_before`,
-`disk_warn_pct`, `disk_crit_pct`, `ha_behind_releases`,
-`security_notify_after`. Durations accept `m`, `h` and `d`.
+`disk_warn_gb` (8), `disk_crit_gb` (2), `disk_gauge_gb` (16, where the
+disk gauge on the host page starts filling), `disk_warn_pct` and
+`disk_crit_pct` (only for agents older than 0.5, which report a
+percentage), `ha_behind_releases`, `security_notify_after`. Durations
+accept `m`, `h` and `d`; disk sizes are in GB (10⁹ bytes).
 
 Home Assistant backups follow the automatic backup schedule set in Home
 Assistant (agent 0.5 or later): with a weekly schedule the limit is a week
@@ -183,12 +204,13 @@ With MQTT configured, every notification is published to
 `hafleet/hosts/<host id>/state`:
 
 ```json
-{"host_id": "h_…", "host": "homeassistant", "site": "Familjen", "kind": "haos",
- "level": "warn", "problem": "Low disk space (12% free)",
+{"host_id": "h_…", "name": "Familjen", "hostname": "homeassistant",
+ "tags": ["Familj"], "kind": "haos",
+ "level": "warn", "problem": "Low disk space (5.2 GB free)",
  "open_alerts": 2, "active_alerts": 1,
  "areas": {"online": "ok", "updates": "ok", "backup": "ok", "health": "warn"},
  "alerts": [{"id": 7, "key": "disk", "area": "health", "level": "warn",
-             "title": "Low disk space (12% free)", "detail": "…",
+             "title": "Low disk space (5.2 GB free)", "detail": "…",
              "opened_at": "…", "silenced": false}],
  "last_seen": "…", "url": "https://hafleet.example.se/hosts/h_…"}
 ```
@@ -197,7 +219,7 @@ With MQTT configured, every notification is published to
 acknowledged or snoozed in the portal; `alerts` lists every open alert.
 
 Home Assistant MQTT discovery is on by default, so every host appears as
-a device named after its site, e.g. *Familjen (homeassistant)*, with
+a device named after the host's name, e.g. *Familjen*, with
 these entities:
 
 | Entity | Type | State |
@@ -209,7 +231,7 @@ these entities:
 | Updates, Backup, Health | binary sensor, problem | on when that area has an active alert |
 
 Online, Updates, Backup and Health carry their own area's alerts as
-attributes: `site`, `host`, `url`, `level`, `problem` (the worst active
+attributes: `name`, `hostname`, `tags`, `url`, `level`, `problem` (the worst active
 alert's title) and `alerts`.
 
 A revoked host's entities are removed. Set `HAFLEET_MQTT_DISCOVERY=false`
@@ -220,14 +242,14 @@ a problem:
 triggers:
   - trigger: state
     entity_id:
-      - binary_sensor.familjen_homeassistant_backup
-      - binary_sensor.familjen_homeassistant_updates
-      - binary_sensor.familjen_homeassistant_health
+      - binary_sensor.familjen_backup
+      - binary_sensor.familjen_updates
+      - binary_sensor.familjen_health
     to: "on"
 actions:
   - action: notify.mobile_app_phone
     data:
-      title: "{{ state_attr(trigger.entity_id, 'site') }}: {{ state_attr(trigger.entity_id, 'problem') }}"
+      title: "{{ state_attr(trigger.entity_id, 'name') }}: {{ state_attr(trigger.entity_id, 'problem') }}"
       message: >
         {% for a in state_attr(trigger.entity_id, 'alerts') if not a.silenced %}
         [{{ a.level }}] {{ a.title }}
@@ -263,12 +285,14 @@ touch /var/lib/hafleet/backup.d/nas-rsync.ok
 # or JSON with more detail
 cat > /var/lib/hafleet/backup.d/restic.json <<JSON
 {"name": "restic-volumes", "type": "restic", "location": "b2:ha-home",
- "offsite": true, "last_success": "$(date -Is)", "last_attempt_ok": true}
+ "offsite": true, "last_success": "$(date -Is)", "last_attempt_ok": true,
+ "size_bytes": 1234567890}
 JSON
 ```
 
 Mark backups stored away from the host with `"offsite": true`; the portal
-warns when no offsite backup succeeded in the last 7 days.
+warns when no offsite backup succeeded in the last 7 days. `size_bytes`
+is optional and shown on the host page.
 
 ## Installing an agent
 
@@ -276,11 +300,12 @@ warns when no offsite backup succeeded in the last 7 days.
 
 ```sh
 cd deploy/agent
-cp .env.example .env   # HAFLEET_SERVER and ENROLL_TOKEN
+cp .env.example .env   # HAFLEET_ENROLL=<onboarding link>
 docker compose up -d
 ```
 
-The agent mounts the host's root file system read-only at `/host` and talks
+The portal's **Add host** page also offers this compose file with the
+link filled in, ready to copy. The agent mounts the host's root file system read-only at `/host` and talks
 to Docker only through a socket proxy that allows read requests.
 
 ### Linux with Podman
@@ -302,8 +327,7 @@ which serves a unix socket in a volume, owned by uid/gid 1000:
     security_opt: ["no-new-privileges:true"]
     group_add: ["1000"] # the proxy socket's group (SOCKET_PROXY_GID)
     environment:
-      HAFLEET_SERVER: ${HAFLEET_SERVER}
-      HAFLEET_ENROLL_TOKEN: ${ENROLL_TOKEN}
+      HAFLEET_ENROLL: ${HAFLEET_ENROLL}
       DOCKER_HOST: unix:///run/proxy/docker.sock
     volumes:
       - /:/host:ro
@@ -322,7 +346,8 @@ runs in another compose project, declare its volume as `external`.
 
 1. Add `https://github.com/stamp/hafleet` as an app repository in Home Assistant.
 2. Install **hafleet agent**.
-3. Set `server` and `enroll_token` in the app configuration and start it.
+3. Paste the onboarding link into `enroll` in the app configuration and
+   start it. (The older `server` and `enroll_token` options still work.)
 
 ### Home Assistant Container
 
@@ -344,8 +369,8 @@ with the configured backup locations, and open repairs. With
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `HAFLEET_SERVER` | – | Server URL |
-| `HAFLEET_ENROLL_TOKEN` | – | One-time token, only used until the agent is enrolled |
+| `HAFLEET_ENROLL` | – | Onboarding link from the portal (server address and one-time code), only used until the agent is enrolled |
+| `HAFLEET_SERVER`, `HAFLEET_ENROLL_TOKEN` | – | The same as two separate values, instead of `HAFLEET_ENROLL` |
 | `HAFLEET_STATE_DIR` | `/var/lib/hafleet-agent` | Where the host id and secret are stored |
 | `HAFLEET_HOST_ROOT` | `/host` | Host root file system mount |
 | `HAFLEET_INTERVAL` | from server | Override the report interval, e.g. `5m` |
@@ -369,7 +394,9 @@ agent uses locally (HA token, restic password) are never sent.
 
 ## Security
 
-- Enrollment tokens are single use, expire, and are stored hashed.
+- Onboarding links (enrollment tokens) are single use, expire, and are
+  stored hashed. The compose file the portal offers for a link is served
+  only while the link is unused.
 - Every agent request is signed with HMAC-SHA256 over method, path,
   timestamp and body; requests more than 5 minutes off are rejected.
 - Each agent rotates its secret every 30 days. The new secret is accepted
@@ -408,18 +435,22 @@ DELETE with the cookie must come from the portal's own origin.
 
 | Method and path | Description |
 | --- | --- |
-| `GET /api/v1/sites` | List sites |
-| `POST /api/v1/sites` | Create a site: `{"name": "familjen"}` |
-| `PATCH /api/v1/sites/{id}` | Rename a site: `{"name": "Mormor"}` |
-| `GET /api/v1/sites/{id}/enroll-tokens` | Unused tokens (id is the token's SHA-256) |
-| `POST /api/v1/sites/{id}/enroll-tokens` | Create a token: `{"ttl_hours": 24}` |
-| `DELETE /api/v1/sites/{id}/enroll-tokens/{tid}` | Delete an unused token |
+| `GET /api/v1/enroll-tokens` | Unused onboarding links (id is the token's SHA-256) |
+| `POST /api/v1/enroll-tokens` | Create one: `{"name": "Mormor", "tags": ["Familj"], "ttl_hours": 24}`; returns `token` and `link` |
+| `GET /api/v1/enroll-tokens/{tid}` | A token, with `used_at` and `host_id` once an agent used it |
+| `DELETE /api/v1/enroll-tokens/{tid}` | Delete an unused token |
 | `GET /api/v1/hosts` | List hosts with last seen time |
+| `PATCH /api/v1/hosts/{id}` | Set name and/or tags: `{"name": "Mormor", "tags": ["Familj"]}` |
+| `GET /api/v1/hosts/{id}/events` | Updates and backups seen in reports (`?since=14d`) |
 | `GET /api/v1/hosts/{id}/report` | Latest raw report |
 | `POST /api/v1/hosts/{id}/revoke` | Revoke a host |
 | `POST /api/v1/hosts/{id}/rotate` | Make the agent rotate its secret on its next report |
-| `GET /api/v1/sites/{id}/settings` | Thresholds: overrides, effective, defaults |
-| `PUT /api/v1/sites/{id}/settings` | Replace a site's threshold overrides |
+| `GET /api/v1/tags` | List tags with host counts |
+| `POST /api/v1/tags` | Create a tag: `{"name": "Familj"}` |
+| `PATCH /api/v1/tags/{id}` | Rename a tag |
+| `DELETE /api/v1/tags/{id}` | Delete a tag (hosts keep running, just untagged) |
+| `GET /api/v1/tags/{id}/settings` | Thresholds: overrides, effective, defaults |
+| `PUT /api/v1/tags/{id}/settings` | Replace a tag's threshold overrides |
 | `GET /api/v1/alerts` | Open alerts (`?host=`, `?closed_since=7d`) |
 | `POST /api/v1/alerts/{id}/ack` | Acknowledge (`unack` to undo) |
 | `POST /api/v1/alerts/{id}/snooze` | Snooze: `{"duration": "1d"}` |

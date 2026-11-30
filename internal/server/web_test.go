@@ -46,8 +46,7 @@ func get(t *testing.T, c *http.Client, u string) (int, string) {
 
 func seed(t *testing.T, st *memstore.Store, now time.Time) string {
 	ctx := context.Background()
-	site, _ := st.CreateSite(ctx, "familjen", now)
-	_ = st.CreateEnrollToken(ctx, site.ID, []byte("t"), now.Add(time.Hour), now)
+	_ = st.CreateEnrollToken(ctx, []byte("t"), "familjen", []string{"Familj"}, now.Add(time.Hour), now)
 	h, err := st.Enroll(ctx, []byte("t"), store.Host{ID: "h_1", Hostname: "ha-familjen", Kind: "linux", Secret: []byte("s")}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -90,12 +89,12 @@ func TestPortalLoginAndPages(t *testing.T) {
 	resp.Body.Close()
 
 	code, body = get(t, c, srv.URL+"/")
-	if code != http.StatusOK || !strings.Contains(body, "ha-familjen") || !strings.Contains(body, "1 security, 5 packages") {
+	if code != http.StatusOK || !strings.Contains(body, "familjen") || !strings.Contains(body, "1 security update") || !strings.Contains(body, "5 packages") {
 		t.Fatalf("overview: %d\n%s", code, body)
 	}
 
 	code, body = get(t, c, srv.URL+"/hosts/"+hostID)
-	for _, want := range []string{"Needs attention", "Containers will not come back after an automatic reboot", "openssl", "on at 02:00", "stays down", "Raw report"} {
+	for _, want := range []string{"Needs attention", "Containers will not come back after an automatic reboot", "openssl", "on at 02:00", "stays down", "Raw report", "Last 14 days", "Backups"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("host page missing %q", want)
 		}
@@ -107,7 +106,12 @@ func TestPortalLoginAndPages(t *testing.T) {
 	if code, _ := get(t, c, srv.URL+"/hosts/h_missing"); code != http.StatusNotFound {
 		t.Fatalf("missing host: %d", code)
 	}
-	if code, body := get(t, c, srv.URL+"/static/style.css"); code != http.StatusOK || !strings.Contains(body, ".host") {
+	for _, p := range []string{"/versions", "/alerts", "/alerts?view=list", "/settings", "/vulnerabilities", "/hosts/new"} {
+		if code, _ := get(t, c, srv.URL+p); code != http.StatusOK {
+			t.Errorf("%s: %d", p, code)
+		}
+	}
+	if code, body := get(t, c, srv.URL+"/static/style.css"); code != http.StatusOK || !strings.Contains(body, ".fleet") {
 		t.Fatalf("static: %d", code)
 	}
 
@@ -171,7 +175,7 @@ func TestPortalEmpty(t *testing.T) {
 	c := client(t)
 	resp, _ := c.PostForm(srv.URL+"/login", url.Values{"token": {adminToken}})
 	resp.Body.Close()
-	if _, body := get(t, c, srv.URL+"/"); !strings.Contains(body, "No hosts yet") {
+	if _, body := get(t, c, srv.URL+"/"); !strings.Contains(body, "No hosts") {
 		t.Fatal("empty state missing")
 	}
 }
@@ -192,7 +196,7 @@ func TestPortalHostActions(t *testing.T) {
 		t.Fatal("rotation not requested")
 	}
 	_, page := get(t, c, srv.URL+"/hosts/"+hostID)
-	if !strings.Contains(page, "rotation requested") || !strings.Contains(page, "Revoke familjen / ha-familjen") {
+	if !strings.Contains(page, "rotation requested") || !strings.Contains(page, "Revoke host") {
 		t.Fatal("host page lacks agent section")
 	}
 	resp, _ = c.PostForm(srv.URL+"/hosts/"+hostID+"/revoke", nil)
@@ -212,7 +216,7 @@ func TestAcknowledgedAlertsDoNotColourHost(t *testing.T) {
 	ctx := context.Background()
 
 	_, page := get(t, c, srv.URL+"/")
-	if !strings.Contains(page, `class="host warn"`) && !strings.Contains(page, `class="host crit"`) {
+	if !strings.Contains(page, `class="tr warn"`) && !strings.Contains(page, `class="tr crit"`) {
 		t.Fatalf("seeded host is not flagged:\n%s", page)
 	}
 
@@ -232,11 +236,22 @@ func TestAcknowledgedAlertsDoNotColourHost(t *testing.T) {
 	}
 
 	_, page = get(t, c, srv.URL+"/")
-	if strings.Contains(page, `class="host warn"`) || strings.Contains(page, `class="host crit"`) {
+	if strings.Contains(page, `class="tr warn"`) || strings.Contains(page, `class="tr crit"`) {
 		t.Fatalf("acknowledged host still flagged:\n%s", page)
 	}
 	_, page = get(t, c, srv.URL+"/hosts/"+hostID)
-	if !strings.Contains(page, "Acknowledged and snoozed") || !strings.Contains(page, "Unsilence") {
+	if !strings.Contains(page, "acknowledged or snoozed") || !strings.Contains(page, "Unsilence") {
 		t.Fatalf("host page without acknowledged section:\n%s", page)
 	}
+}
+
+func login(t *testing.T, base string) *http.Client {
+	t.Helper()
+	c := client(t)
+	resp, err := c.PostForm(base+"/login", url.Values{"token": {adminToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return c
 }

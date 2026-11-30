@@ -393,8 +393,20 @@ func evalBackups(h *Host, r *report.Report, now time.Time, th Thresholds) {
 	}
 }
 
+// GB is a gigabyte (10^9 bytes, as disks are sold).
+const GB = 1e9
+
 func evalHealth(h *Host, r *report.Report, th Thresholds) {
-	if d := r.Health.DiskFreePct; d != nil {
+	if r.Health.DiskTotalBytes > 0 {
+		free := float64(r.Health.DiskFreeBytes) / GB
+		detail := fmt.Sprintf("%.1f GB of %.1f GB free.", free, float64(r.Health.DiskTotalBytes)/GB)
+		switch {
+		case free < th.DiskCritGB:
+			h.add(AreaHealth, "disk", Crit, fmt.Sprintf("Disk almost full (%.1f GB free)", free), detail)
+		case free < th.DiskWarnGB:
+			h.add(AreaHealth, "disk", Warn, fmt.Sprintf("Low disk space (%.1f GB free)", free), detail)
+		}
+	} else if d := r.Health.DiskFreePct; d != nil {
 		switch {
 		case *d < th.DiskCritPct:
 			h.add(AreaHealth, "disk", Crit, fmt.Sprintf("Disk almost full (%.0f%% free)", *d), "")

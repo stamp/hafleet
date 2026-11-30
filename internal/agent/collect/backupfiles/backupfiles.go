@@ -42,6 +42,7 @@ type statusFile struct {
 	LastSuccess   *time.Time `json:"last_success"`
 	LastAttempt   *time.Time `json:"last_attempt"`
 	LastAttemptOK *bool      `json:"last_attempt_ok"`
+	SizeBytes     uint64     `json:"size_bytes"`
 }
 
 func (c Collector) Collect(_ context.Context, r *report.Report) error {
@@ -92,6 +93,7 @@ func (c Collector) Collect(_ context.Context, r *report.Report) error {
 		r.Backups = append(r.Backups, report.Backup{
 			Type: sf.Type, Name: sf.Name, Location: sf.Location, Offsite: sf.Offsite,
 			LastSuccess: utc(sf.LastSuccess), LastAttempt: utc(sf.LastAttempt), LastAttemptOK: sf.LastAttemptOK,
+			SizeBytes: sf.SizeBytes,
 		})
 	}
 	return errors.Join(errs...)

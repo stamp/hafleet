@@ -24,11 +24,12 @@ var responses = map[string]string{
 		{"entity_id":"update.kamin_firmware","state":"on","attributes":{"installed_version":"2026.10.1","latest_version":"2026.11.0","title":"ESPHome"}},
 		{"entity_id":"update.zigbee2mqtt_bridge","state":"off","attributes":{"installed_version":"2.6.3","latest_version":"2.7.0","skipped_version":"2.7.0","friendly_name":"Zigbee2MQTT Bridge"}}]`,
 	"backup/info": `{"backups":[
-		{"backup_id":"a","name":"Automatic backup 2026.11.2","date":"2026-11-29T03:05:00+00:00","agents":{"backup.local":{},"google_drive.abc":{}},"with_automatic_settings":true},
-		{"backup_id":"b","name":"Older","date":"2026-11-20T03:05:00+00:00","agents":{"backup.local":{}}}],
+		{"backup_id":"a","name":"Automatic backup 2026.11.2","date":"2026-11-29T03:05:00+00:00","agents":{"backup.local":{"size":22000000},"google_drive.abc":{"size":22000000}},"with_automatic_settings":true},
+		{"backup_id":"b","name":"Older","date":"2026-11-20T03:05:00+00:00","agents":{"backup.local":{"size":30700000}}}],
 		"last_attempted_automatic_backup":"2026-11-30T03:05:00+00:00",
 		"last_completed_automatic_backup":"2026-11-29T03:06:00+00:00",
 		"next_automatic_backup":"2026-12-01T03:05:00+00:00"}`,
+	"backup/agents/info": `{"agents":[{"agent_id":"backup.local","name":"local"},{"agent_id":"google_drive.abc","name":"Google Drive"}]}`,
 	"backup/config/info": `{"config":{"create_backup":{"agent_ids":["backup.local","google_drive.abc"]},"schedule":{"recurrence":"custom_days","days":["sun"],"time":"04:16"}}}`,
 	"repairs/list_issues": `{"issues":[
 		{"domain":"homeassistant","issue_id":"deprecated_yaml_x","severity":"warning","ignored":false,"dismissed_version":null},
@@ -119,6 +120,19 @@ func TestCollect(t *testing.T) {
 	if b.LastAttemptOK == nil || *b.LastAttemptOK {
 		t.Fatalf("last attempt ok = %v", b.LastAttemptOK)
 	}
+	if len(r.BackupLocations) != 2 {
+		t.Fatalf("locations = %+v", r.BackupLocations)
+	}
+	gd, local := r.BackupLocations[0], r.BackupLocations[1]
+	if gd.Name != "Google Drive" || !gd.Offsite || !gd.Automatic || gd.Count != 1 || gd.TotalBytes != 22000000 || gd.LatestBytes != 22000000 {
+		t.Errorf("google drive = %+v", gd)
+	}
+	if local.Name != "This host" || local.Offsite || local.Count != 2 || local.TotalBytes != 52700000 || local.LatestBytes != 22000000 {
+		t.Errorf("local = %+v", local)
+	}
+	if b.SizeBytes != 22000000 {
+		t.Errorf("latest size = %d", b.SizeBytes)
+	}
 	if b.Schedule == nil || b.Schedule.Recurrence != "custom_days" || strings.Join(b.Schedule.Days, ",") != "sun" || b.Schedule.Time != "04:16" ||
 		b.NextAttempt == nil || !b.NextAttempt.Equal(time.Date(2026, 12, 1, 3, 5, 0, 0, time.UTC)) {
 		t.Fatalf("schedule = %+v next = %v", b.Schedule, b.NextAttempt)
@@ -132,6 +146,7 @@ func TestCollect(t *testing.T) {
 
 func TestContainerWithoutCoreComponent(t *testing.T) {
 	srv := fakeHA(t, "tok", map[string]string{
+		"backup/agents/info":  `{"agents":[{"agent_id":"backup.local","name":"local"},{"agent_id":"google_drive.abc","name":"Google Drive"}]}`,
 		"backup/config/info":  `{"config":{"create_backup":{"agent_ids":["backup.local"]},"schedule":{"recurrence":"never"}}}`,
 		"repairs/list_issues": "", // older HA without repairs: an error, the rest still works
 	})

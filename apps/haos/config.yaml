@@ -1,5 +1,5 @@
 name: hafleet agent
-version: "0.4.3"
+version: "0.5.0"
 slug: hafleet_agent
 description: Reports updates, backups and health of this Home Assistant to a hafleet server
 url: https://github.com/stamp/hafleet
@@ -15,12 +15,12 @@ hassio_api: true
 hassio_role: manager
 homeassistant_api: true
 options:
-  server: ""
-  enroll_token: ""
+  enroll: ""
   interval_minutes: 0
   log_level: info
 schema:
-  server: url
+  enroll: password?
+  server: url?
   enroll_token: password?
   interval_minutes: int(0,1440)
   log_level: list(debug|info|warn|error)

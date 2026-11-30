@@ -1,0 +1,25 @@
+{{template "head" .}}
+<a href="/" class="sub">← Fleet</a>
+<h1>Add a host</h1>
+{{template "steps" .Step}}
+{{with .Host}}
+<section class="card good">
+  <div class="row">
+    <span class="check"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></span>
+    <div><h2>{{.DisplayName}} is connected</h2><span class="sub">First report {{since $.Now .LastSeen}} · {{.Hostname}}{{range .Tags}} · {{.}}{{end}}</span></div>
+  </div>
+  <div class="facts">
+    <div><span class="sub small">System</span><br><strong>{{with $.Row.Report}}{{.Host.OS}}{{else}}waiting for the first report{{end}}</strong></div>
+    <div><span class="sub small">Software</span><br><strong>{{$.Software}} found</strong></div>
+    <div><span class="sub small">Backups</span><br><strong>{{$.Backups}}</strong></div>
+    <div><span class="sub small">First check</span><br><strong>{{if $.Problems}}<span class="t-warn">{{plural $.Problems "problem" "problems"}}</span>{{else}}<span class="t-ok">all good</span>{{end}}</strong></div>
+  </div>
+  <div class="row"><a class="btn primary" href="/hosts/{{.ID}}">Open {{.DisplayName}}</a><a class="btn ghost" href="/hosts/new">Add another host</a></div>
+</section>
+{{else}}
+<section class="card" data-poll="/api/v1/enroll-tokens/{{.Token.ID}}" data-done="/hosts/new/{{.Token.ID}}">
+  <div class="row"><span class="pulse"></span><div><strong>Waiting for {{or .Token.Name "the new host"}} to report…</strong><br>
+  <span class="sub">The link expires {{ts (ptr .Token.ExpiresAt)}}. It is not shown again; if you lost it, create a new one and delete this one under Settings.</span></div></div>
+</section>
+{{end}}
+{{template "foot" .Version}}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,10 +16,12 @@ import (
 
 type token struct {
 	hash    []byte
-	siteID  int64
+	name    string
+	tags    []string
 	created time.Time
 	expires time.Time
-	used    bool
+	usedAt  *time.Time
+	hostID  string
 }
 
 type rep struct {
@@ -31,91 +34,149 @@ type rep struct {
 type Store struct {
 	mu       sync.Mutex
 	nextID   int64
-	sites    map[int64]store.Site
+	tags     map[int64]store.Tag
+	hostTags map[string]map[int64]bool
 	tokens   []*token
 	hosts    map[string]store.Host
 	reports  []rep
 	settings map[int64][]byte
 	alerts   []store.Alert
+	events   []store.Event
 	kv       map[string][]byte
 }
 
 var _ store.Store = (*Store)(nil)
 
 func New() *Store {
-	return &Store{sites: map[int64]store.Site{}, hosts: map[string]store.Host{}, settings: map[int64][]byte{}, kv: map[string][]byte{}}
+	return &Store{tags: map[int64]store.Tag{}, hostTags: map[string]map[int64]bool{}, hosts: map[string]store.Host{},
+		settings: map[int64][]byte{}, kv: map[string][]byte{}}
 }
 
-func (s *Store) CreateSite(_ context.Context, name string, now time.Time) (store.Site, error) {
+func (s *Store) ListTags(context.Context) ([]store.Tag, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, o := range s.sites {
-		if o.Name == name {
-			return store.Site{}, store.ErrConflict
-		}
-	}
-	s.nextID++
-	site := store.Site{ID: s.nextID, Name: name, CreatedAt: now}
-	s.sites[site.ID] = site
-	return site, nil
-}
-
-func (s *Store) ListSites(context.Context) ([]store.Site, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]store.Site, 0, len(s.sites))
-	for _, v := range s.sites {
-		out = append(out, v)
+	out := make([]store.Tag, 0, len(s.tags))
+	for _, t := range s.tags {
+		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
-func (s *Store) CreateEnrollToken(_ context.Context, siteID int64, hash []byte, expires, now time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.sites[siteID]; !ok {
-		return store.ErrNotFound
+// tagID finds or creates a tag; s.mu must be held.
+func (s *Store) tagID(name string, now time.Time) int64 {
+	for _, t := range s.tags {
+		if t.Name == name {
+			return t.ID
+		}
 	}
-	s.tokens = append(s.tokens, &token{hash: hash, siteID: siteID, created: now, expires: expires})
-	return nil
+	s.nextID++
+	s.tags[s.nextID] = store.Tag{ID: s.nextID, Name: name, CreatedAt: now}
+	return s.nextID
 }
 
-func (s *Store) RenameSite(_ context.Context, id int64, name string) error {
+func (s *Store) CreateTag(_ context.Context, name string, now time.Time) (store.Tag, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	site, ok := s.sites[id]
+	for _, t := range s.tags {
+		if t.Name == name {
+			return store.Tag{}, store.ErrConflict
+		}
+	}
+	return s.tags[s.tagID(name, now)], nil
+}
+
+func (s *Store) RenameTag(_ context.Context, id int64, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tags[id]
 	if !ok {
 		return store.ErrNotFound
 	}
-	for _, o := range s.sites {
+	for _, o := range s.tags {
 		if o.ID != id && o.Name == name {
 			return store.ErrConflict
 		}
 	}
-	site.Name = name
-	s.sites[id] = site
+	t.Name = name
+	s.tags[id] = t
 	return nil
 }
 
-func (s *Store) ListEnrollTokens(_ context.Context, siteID int64, now time.Time) ([]store.EnrollToken, error) {
+func (s *Store) DeleteTag(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tags[id]; !ok {
+		return store.ErrNotFound
+	}
+	delete(s.tags, id)
+	delete(s.settings, id)
+	for _, m := range s.hostTags {
+		delete(m, id)
+	}
+	return nil
+}
+
+func (s *Store) TagSettings(_ context.Context, id int64) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tags[id]; !ok {
+		return nil, store.ErrNotFound
+	}
+	return append([]byte(nil), s.settings[id]...), nil
+}
+
+func (s *Store) SetTagSettings(_ context.Context, id int64, b []byte, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tags[id]; !ok {
+		return store.ErrNotFound
+	}
+	s.settings[id] = append([]byte(nil), b...)
+	return nil
+}
+
+func (t *token) view() store.EnrollToken {
+	return store.EnrollToken{ID: hex.EncodeToString(t.hash), Name: t.name, Tags: append([]string{}, t.tags...),
+		CreatedAt: t.created, ExpiresAt: t.expires, UsedAt: t.usedAt, HostID: t.hostID}
+}
+
+func (s *Store) CreateEnrollToken(_ context.Context, hash []byte, name string, tags []string, expires, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens = append(s.tokens, &token{hash: hash, name: name, tags: normTags(tags), created: now, expires: expires})
+	return nil
+}
+
+func (s *Store) ListEnrollTokens(_ context.Context, now time.Time) ([]store.EnrollToken, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []store.EnrollToken
 	for _, t := range s.tokens {
-		if t.siteID == siteID && !t.used && now.Before(t.expires) {
-			out = append(out, store.EnrollToken{ID: hex.EncodeToString(t.hash), SiteID: siteID, CreatedAt: t.created, ExpiresAt: t.expires})
+		if t.usedAt == nil && now.Before(t.expires) {
+			out = append(out, t.view())
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out, nil
 }
 
-func (s *Store) DeleteEnrollToken(_ context.Context, siteID int64, hash []byte) error {
+func (s *Store) GetEnrollToken(_ context.Context, hash []byte) (store.EnrollToken, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tokens {
+		if bytes.Equal(t.hash, hash) {
+			return t.view(), nil
+		}
+	}
+	return store.EnrollToken{}, store.ErrNotFound
+}
+
+func (s *Store) DeleteEnrollToken(_ context.Context, hash []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, t := range s.tokens {
-		if t.siteID == siteID && !t.used && bytes.Equal(t.hash, hash) {
+		if t.usedAt == nil && bytes.Equal(t.hash, hash) {
 			s.tokens = append(s.tokens[:i], s.tokens[i+1:]...)
 			return nil
 		}
@@ -128,17 +189,121 @@ func (s *Store) Enroll(_ context.Context, hash []byte, h store.Host, now time.Ti
 	defer s.mu.Unlock()
 	for _, t := range s.tokens {
 		if bytes.Equal(t.hash, hash) {
-			if t.used || !now.Before(t.expires) {
+			if t.usedAt != nil || !now.Before(t.expires) {
 				return store.Host{}, store.ErrTokenInvalid
 			}
-			t.used = true
-			h.SiteID = t.siteID
-			h.CreatedAt = now
+			used := now
+			t.usedAt, t.hostID = &used, h.ID
+			h.Name, h.CreatedAt = t.name, now
 			s.hosts[h.ID] = h
-			return h, nil
+			s.setTags(h.ID, t.tags, now)
+			return s.withTags(h), nil
 		}
 	}
 	return store.Host{}, store.ErrTokenInvalid
+}
+
+// setTags and withTags need s.mu held.
+func (s *Store) setTags(id string, tags []string, now time.Time) {
+	m := map[int64]bool{}
+	for _, name := range normTags(tags) {
+		m[s.tagID(name, now)] = true
+	}
+	s.hostTags[id] = m
+}
+
+func (s *Store) withTags(h store.Host) store.Host {
+	h.Tags = []string{}
+	for id := range s.hostTags[h.ID] {
+		h.Tags = append(h.Tags, s.tags[id].Name)
+	}
+	sort.Strings(h.Tags)
+	return h
+}
+
+func normTags(tags []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, t := range tags {
+		t = strings.TrimSpace(t)
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Store) SetHostName(_ context.Context, id, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.hosts[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	h.Name = name
+	s.hosts[id] = h
+	return nil
+}
+
+func (s *Store) SetHostTags(_ context.Context, id string, tags []string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.hosts[id]; !ok {
+		return store.ErrNotFound
+	}
+	s.setTags(id, tags, now)
+	return nil
+}
+
+func (s *Store) AddEvents(_ context.Context, events []store.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+outer:
+	for _, e := range events {
+		for _, o := range s.events {
+			if o.HostID == e.HostID && o.Kind == e.Kind && o.Key == e.Key && o.At.Equal(e.At) {
+				continue outer
+			}
+		}
+		s.nextID++
+		e.ID = s.nextID
+		if e.Detail == "" {
+			e.Detail = "{}"
+		}
+		s.events = append(s.events, e)
+	}
+	return nil
+}
+
+func (s *Store) ListEvents(_ context.Context, hostID string, since time.Time) ([]store.Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.Event
+	for _, e := range s.events {
+		if e.HostID == hostID && !e.At.Before(since) {
+			out = append(out, e)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
+	return out, nil
+}
+
+func (s *Store) PruneEvents(_ context.Context, cutoff time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var kept []store.Event
+	var n int64
+	for _, e := range s.events {
+		if e.At.Before(cutoff) {
+			n++
+			continue
+		}
+		kept = append(kept, e)
+	}
+	s.events = kept
+	return n, nil
 }
 
 func (s *Store) GetHost(_ context.Context, id string) (store.Host, error) {
@@ -148,7 +313,7 @@ func (s *Store) GetHost(_ context.Context, id string) (store.Host, error) {
 	if !ok {
 		return store.Host{}, store.ErrNotFound
 	}
-	return h, nil
+	return s.withTags(h), nil
 }
 
 func (s *Store) ListHosts(context.Context) ([]store.HostSummary, error) {
@@ -156,13 +321,14 @@ func (s *Store) ListHosts(context.Context) ([]store.HostSummary, error) {
 	defer s.mu.Unlock()
 	out := make([]store.HostSummary, 0, len(s.hosts))
 	for _, h := range s.hosts {
-		out = append(out, store.HostSummary{Host: h, SiteName: s.sites[h.SiteID].Name})
+		out = append(out, store.HostSummary{Host: s.withTags(h)})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].SiteName != out[j].SiteName {
-			return out[i].SiteName < out[j].SiteName
+		a, b := strings.ToLower(out[i].DisplayName()), strings.ToLower(out[j].DisplayName())
+		if a != b {
+			return a < b
 		}
-		return out[i].Hostname < out[j].Hostname
+		return out[i].ID < out[j].ID
 	})
 	return out, nil
 }
@@ -262,25 +428,6 @@ func (s *Store) PruneReports(_ context.Context, cutoff time.Time) (int64, error)
 	}
 	s.reports = kept
 	return n, nil
-}
-
-func (s *Store) SiteSettings(_ context.Context, siteID int64) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.sites[siteID]; !ok {
-		return nil, store.ErrNotFound
-	}
-	return append([]byte(nil), s.settings[siteID]...), nil
-}
-
-func (s *Store) SetSiteSettings(_ context.Context, siteID int64, b []byte, _ time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.sites[siteID]; !ok {
-		return store.ErrNotFound
-	}
-	s.settings[siteID] = append([]byte(nil), b...)
-	return nil
 }
 
 func (s *Store) SaveAlert(_ context.Context, a store.Alert) (store.Alert, error) {

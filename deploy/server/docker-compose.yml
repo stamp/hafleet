@@ -20,6 +20,8 @@ services:
     environment:
       HAFLEET_ADMIN_TOKEN: ${HAFLEET_ADMIN_TOKEN}
       HAFLEET_PUBLIC_URL: https://${HAFLEET_DOMAIN}
+      # Used in onboarding links handed to agents.
+      HAFLEET_AGENT_URL: https://${HAFLEET_AGENT_DOMAIN}
       # Only Caddy reaches this container, so X-Forwarded-For from the
       # compose network is trusted (client addresses in logs, login limits).
       HAFLEET_TRUSTED_PROXIES: private

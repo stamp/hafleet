@@ -3,22 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.}} · hafleet</title>
+<title>{{.Title}} · hafleet</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="icon" href="/static/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
 </head>
-<body>
-<header class="top">
-  <nav><a class="brand" href="/">hafleet</a><a href="/">Hosts</a><a href="/alerts">Alerts</a><a href="/vulnerabilities">Vulnerabilities</a><a href="/sites">Sites</a></nav>
+<body{{with .Prefs}} data-prefs="{{.}}"{{end}}>
+<header class="top"><div class="in">
+  <a class="brand" href="/"><img src="/static/logo.svg" alt="">hafleet</a>
+  <nav aria-label="Main">
+    <a href="/"{{if eq .Nav "fleet"}} class="on" aria-current="page"{{end}}>Fleet</a>
+    <a href="/versions"{{if eq .Nav "versions"}} class="on" aria-current="page"{{end}}>Versions</a>
+    <a href="/alerts"{{if eq .Nav "alerts"}} class="on" aria-current="page"{{end}}>Alerts{{if .AlertCount}}<span class="count{{if .AlertCrit}} crit{{end}}">{{.AlertCount}}</span>{{end}}</a>
+    <a href="/vulnerabilities"{{if eq .Nav "vulns"}} class="on" aria-current="page"{{end}}>Vulnerabilities</a>
+    <a href="/settings"{{if eq .Nav "settings"}} class="on" aria-current="page"{{end}}>Settings</a>
+  </nav>
   <form method="post" action="/logout"><button class="link" type="submit">Log out</button></form>
-</header>
-<main>
+</div></header>
+<main{{if .Narrow}} class="narrow"{{end}}>
 {{end}}
 
 {{define "foot"}}
 </main>
-<footer>hafleet {{.}} · <form class="inline" method="post" action="/logout-all"><button class="link" type="submit">Log out everywhere</button></form></footer>
+<footer>hafleet {{.}}</footer>
 </body>
 </html>
+{{end}}
+
+{{define "tagfilter"}}
+<form method="get" class="row">
+  {{range $k, $v := .Keep}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+  <label class="row sub">Tag
+    <select name="tag" data-autosubmit>
+      <option value=""{{if eq .Tag ""}} selected{{end}}>All hosts</option>
+      {{range .Tags}}<option value="{{.}}"{{if eq . $.Tag}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <noscript><button class="btn small">Filter</button></noscript>
+</form>
 {{end}}
 
 {{define "alertactions"}}
@@ -26,13 +50,25 @@
   {{if .Alert.AckedAt}}<span class="badge">acknowledged</span>
   {{else if silenced .Alert .Now}}<span class="badge">snoozed until {{ts .Alert.SnoozedUntil}}</span>{{end}}
   {{if silenced .Alert .Now}}
-  <form method="post" action="/alerts/{{.Alert.ID}}/unack"><input type="hidden" name="back" value="{{.Back}}"><button class="small-btn ghost">Unsilence</button></form>
+  <form method="post" action="/alerts/{{.Alert.ID}}/unack"><input type="hidden" name="back" value="{{.Back}}"><button class="btn small ghost">Unsilence</button></form>
   {{else}}
-  <form method="post" action="/alerts/{{.Alert.ID}}/ack"><input type="hidden" name="back" value="{{.Back}}"><button class="small-btn">Acknowledge</button></form>
-  <form method="post" action="/alerts/{{.Alert.ID}}/snooze"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="d" value="1d"><button class="small-btn ghost">Snooze 1d</button></form>
-  <form method="post" action="/alerts/{{.Alert.ID}}/snooze"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="d" value="7d"><button class="small-btn ghost">1w</button></form>
+  <form method="post" action="/alerts/{{.Alert.ID}}/ack"><input type="hidden" name="back" value="{{.Back}}"><button class="btn small primary">Acknowledge</button></form>
+  <form method="post" action="/alerts/{{.Alert.ID}}/snooze"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="d" value="1d"><button class="btn small ghost">Snooze 1d</button></form>
+  <form method="post" action="/alerts/{{.Alert.ID}}/snooze"><input type="hidden" name="back" value="{{.Back}}"><input type="hidden" name="d" value="7d"><button class="btn small ghost">1w</button></form>
   {{end}}
 </span>
 {{end}}
 
 {{define "dot"}}<span class="dot {{level .}}" title="{{level .}}"></span>{{end}}
+
+{{define "ver"}}<span class="ver"><span class="same">{{.Same}}</span>{{with .Diff}}<b class="{{$.Kind}}">{{.}}</b>{{end}}</span>{{end}}
+
+{{define "track"}}<svg class="track" viewBox="0 0 100 26" preserveAspectRatio="none" role="img" aria-label="{{.Name}}"><rect class="bg" x="0" y="0" width="100" height="26" rx="1.2"/>{{range .Spans}}<rect class="{{.Class}}" x="{{printf "%.2f" .X}}" y="{{.Y}}" width="{{printf "%.2f" .W}}" height="{{.H}}" rx="0.8"><title>{{.Title}}</title></rect>{{end}}{{range .Marks}}<rect class="{{.Class}}" x="{{printf "%.2f" .X}}" y="7" width="0.9" height="12" rx="0.45"><title>{{.Title}}</title></rect>{{end}}</svg>{{end}}
+
+{{define "timeaxis"}}<span></span><div class="ticks"><span>{{.Start}}</span><span>{{.Mid1}}</span><span>{{.Mid2}}</span><span>today</span></div>{{end}}
+
+{{define "steps"}}<ol class="steps" aria-label="Steps">
+  <li class="{{if gt . 1}}done{{else}}now{{end}}"{{if eq . 1}} aria-current="step"{{end}}><i>1</i>Name and tags</li>
+  <li class="{{if gt . 2}}done{{else if eq . 2}}now{{end}}"{{if eq . 2}} aria-current="step"{{end}}><i>2</i>Install the agent</li>
+  <li class="{{if eq . 3}}now{{end}}"{{if eq . 3}} aria-current="step"{{end}}><i>3</i>Connected</li>
+</ol>{{end}}

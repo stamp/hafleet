@@ -1,163 +1,191 @@
-{{template "head" (printf "%s · %s" .Row.Host.SiteName .Row.Host.Hostname)}}
-{{$now := .Now}}{{$r := .Row.Report}}
-<p class="crumbs"><a href="/">Overview</a> / <a href="/sites">Sites</a></p>
-<h1>{{template "dot" (.Row.Status.Worst "")}}<span class="host-title">{{.Row.Host.SiteName}}<span class="muted">{{.Row.Host.Hostname}}</span></span></h1>
-<p class="muted">
-  {{.Row.Host.Kind}} agent {{.Row.Host.AgentVersion}} · last report {{since $now .Row.Host.LastSeen}}
-  {{with $r}}· {{.Host.OS}} · kernel {{.Host.Kernel}} · {{.Host.Arch}}{{end}}
-  {{if .Row.Host.Revoked}}· <strong>revoked</strong>{{end}}
-</p>
+{{template "head" .}}
+{{$now := .Now}}{{$r := .Row.Report}}{{$h := .Host}}
+<a href="/" class="sub">← Fleet</a>
 
-{{with .Row.Status.Problems}}
+<div class="page-head">
+  <div class="stack tight">
+    <div class="row">
+      <span class="dot big {{.Level}}"></span>
+      <h1>{{.Name}}</h1>
+      {{range $h.Tags}}<span class="tag">{{.}}</span>{{end}}
+      {{if $h.Revoked}}<span class="chip crit">revoked</span>{{end}}
+    </div>
+    <span class="sub">{{.Sub}}{{with $r}} · kernel {{.Host.Kernel}} · {{.Host.Arch}}{{end}} · agent {{$h.AgentVersion}}</span>
+  </div>
+  <div class="row">
+    <details class="fold"><summary>Name and tags</summary>
+      <form method="post" action="/hosts/{{$h.ID}}" class="card">
+        <label class="field"><span>Name</span><input name="name" value="{{$h.Name}}" placeholder="{{$h.Hostname}}"></label>
+        <input type="hidden" name="tags_form" value="1">
+        <div class="row">{{range .TagOpts}}<label class="tagpick"><input type="checkbox" name="tag" value="{{.Name}}"{{if .On}} checked{{end}}><span>{{.Name}}</span></label>{{end}}</div>
+        <label class="field"><span>New tags</span><input name="new_tags" placeholder="comma separated"></label>
+        <div><button class="btn primary small">Save</button></div>
+      </form>
+    </details>
+    <a class="btn small ghost" href="/api/v1/hosts/{{$h.ID}}/report">Raw report</a>
+  </div>
+</div>
+
+<div class="grid4">
+  {{range .Tiles}}<a class="tile {{.Level}}" href="{{.Href}}">
+    <span class="label"><span class="dot {{.Level}}"></span>{{.Label}}</span>
+    <span class="value">{{.Value}}</span>
+    <span class="sub">{{.Sub}}</span>
+  </a>{{end}}
+</div>
+
+{{if or .Problems .Silenced}}
 <section class="card">
   <h2>Needs attention</h2>
-  <ul class="problems">
-  {{range .}}<li class="{{level .Level}}">{{template "dot" .Level}}<strong>{{.Title}}</strong>{{with .Detail}}<br><span class="muted">{{.}}</span>{{end}}
-    {{$a := index $.Alerts .Key}}{{if $a.ID}}<div class="alert-meta"><span class="muted small">Alert open since {{ts (ptr $a.OpenedAt)}}</span>{{template "alertactions" (dict "Alert" $a "Now" $.Now "Back" (printf "/hosts/%s" $.Row.Host.ID))}}</div>{{end}}
-  </li>{{end}}
-  </ul>
-</section>
-{{end}}
-
-{{with .Row.Status.SilencedProblems}}
-<section class="card silenced">
-  <details>
-    <summary><h2>Acknowledged and snoozed ({{len .}})</h2></summary>
-    <ul class="problems">
-    {{range .}}<li class="{{level .Level}}">{{template "dot" .Level}}<span class="muted">{{.Title}}</span>{{with .Detail}}<br><span class="muted small">{{.}}</span>{{end}}
-      {{$a := index $.Alerts .Key}}{{if $a.ID}}<div class="alert-meta"><span class="muted small">Alert open since {{ts (ptr $a.OpenedAt)}}</span>{{template "alertactions" (dict "Alert" $a "Now" $.Now "Back" (printf "/hosts/%s" $.Row.Host.ID))}}</div>{{end}}
-    </li>{{end}}
-    </ul>
+  {{range .Problems}}
+  <div class="problem">
+    <div class="what"><span class="dot {{level .Level}}"></span><div><strong>{{.Title}}</strong>{{with .Detail}}<br><span class="sub">{{.}}</span>{{end}}
+      {{$a := index $.Alerts .Key}}{{if $a.ID}}<br><span class="sub small">open since {{ts (ptr $a.OpenedAt)}}</span>{{end}}</div></div>
+    {{$a := index $.Alerts .Key}}{{if $a.ID}}{{template "alertactions" (dict "Alert" $a "Now" $now "Back" (printf "/hosts/%s" $h.ID))}}{{end}}
+  </div>
+  {{else}}<p class="muted">Nothing active.</p>{{end}}
+  {{with .Silenced}}
+  <details class="fold"><summary>{{len .}} acknowledged or snoozed</summary>
+    {{range .}}
+    <div class="problem quiet">
+      <div class="what"><span class="dot {{level .Level}}"></span><div><strong>{{.Title}}</strong>{{with .Detail}}<br><span class="sub">{{.}}</span>{{end}}</div></div>
+      {{$a := index $.Alerts .Key}}{{if $a.ID}}{{template "alertactions" (dict "Alert" $a "Now" $now "Back" (printf "/hosts/%s" $h.ID))}}{{end}}
+    </div>
+    {{end}}
   </details>
+  {{end}}
 </section>
 {{end}}
 
-{{with $r}}
-{{with $.Groups}}
-{{with index . "os-package-set"}}{{range .}}
+{{if $r}}
+<div class="grid2">
+  <section class="card" id="updates">
+    <div class="card-head"><h2>Software</h2><span class="sub">{{plural (len .Updates) "update" "updates"}} · {{len .Current}} current</span></div>
+    <div class="list">
+      {{range .Updates}}
+      <div class="li"><div><strong>{{.Name}}</strong><br><span class="sub">{{.Kind}}</span></div>
+        <div class="r"><span class="ver">{{.From}}</span><span class="muted">→</span>{{template "ver" .To}}<span class="kind {{.To.Kind}}">{{.To.Kind}}</span></div></div>
+      {{end}}
+      {{with .Packages}}
+      <div class="li"><div><strong>OS packages</strong><br><span class="sub">{{if .PendingSecurity}}{{join .Details ", "}}{{else}}apt{{end}}</span></div>
+        <div class="r">{{if .PendingSecurity}}<span class="chip crit">{{.PendingSecurity}} security</span>{{end}}{{if .Pending}}<span class="chip none">{{.Pending}} pending</span>{{else}}<span class="t-ok">up to date</span>{{end}}</div></div>
+      {{end}}
+    </div>
+    {{with .Current}}
+    <details class="fold"><summary>Show {{len .}} up to date</summary>
+      <div class="list">{{range .}}<div class="li"><div>{{.Name}} <span class="sub">· {{.Kind}}</span></div><span class="ver t-ok">{{.Version}}</span></div>{{end}}</div>
+    </details>
+    {{end}}
+  </section>
+
+  <div class="stack">
+    <section class="card" id="backup">
+      <div class="card-head"><h2>Backups</h2><span class="sub">{{plural (len .Dests) "place" "places"}}</span></div>
+      {{range .Dests}}
+      <div class="dest">
+        <div class="row between">
+          <div><strong>{{.Name}}</strong>{{if .Offsite}}<span class="where offsite">offsite</span>{{else}}<span class="where">local</span>{{end}}{{with .What}}<br><span class="sub">{{.}}</span>{{end}}</div>
+          {{if .Size}}<div class="sub">{{.Size}}{{with .Count}}<br>{{.}}{{end}}</div>{{end}}
+        </div>
+        <svg class="weeks" viewBox="0 0 100 20" preserveAspectRatio="none" role="img" aria-label="Backups per week, last 10 weeks">{{range .Weeks}}<rect class="{{.Class}}" x="{{printf "%.1f" .X}}" y="1" width="9" height="18"><title>{{.Title}}</title></rect>{{end}}</svg>
+        <div class="row between sub small"><span>{{.Last}}</span><span>{{.Next}}</span></div>
+      </div>
+      {{else}}<p class="muted">No backups reported.</p>{{end}}
+    </section>
+
+    <section class="card" id="health">
+      <h2>Health</h2>
+      {{with .Disk}}{{if .Known}}
+      <div>
+        {{if .PctOnly}}
+        <div class="row between"><span>Disk</span><span>{{printf "%.0f" .PctFree}} % free</span></div>
+        {{else}}
+        <div class="row between"><span>Disk</span><span><strong>{{.Free}} free</strong> <span class="muted">of {{.Total}}</span></span></div>
+        <svg class="gauge" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="Disk gauge"><rect class="track" width="100" height="8"/><rect class="{{.Level}}" width="{{printf "%.1f" .Fill}}" height="8"/></svg>
+        <div class="ticks">{{range .Ticks}}<span>{{.}}</span>{{end}}</div>
+        {{end}}
+        <p class="hint">{{.Note}}</p>
+      </div>
+      {{end}}{{end}}
+      {{with .Issues}}
+      <div class="list">{{range .}}<div class="small">{{.}}</div>{{end}}</div>
+      {{else}}<p class="muted small">No Supervisor issues or repairs.</p>{{end}}
+    </section>
+  </div>
+</div>
+
+<section class="card scroll">
+  <div class="card-head"><h2>Last 14 days</h2><span class="sub small">hover a mark for details</span></div>
+  <div class="tl">
+    {{range .Lanes}}<span class="lane">{{.Name}}</span>{{template "track" .}}{{end}}
+    {{template "timeaxis" (axis $now)}}
+  </div>
+</section>
+
+{{if .VulnsEnabled}}
 <section class="card">
-  <h2>Packages</h2>
-  <dl>
+  <div class="row between">
+    <div><h2>Vulnerabilities ({{len .Row.Vulns}})</h2><span class="sub">From Dependency-Track, image and host SBOMs</span></div>
+    <div class="row">
+      <span class="chip crit">{{index .Vulns "CRITICAL"}} critical</span>
+      <span class="chip warn">{{index .Vulns "HIGH"}} high</span>
+      <span class="chip none">{{index .Vulns "MEDIUM"}} medium</span>
+      <a href="/vulnerabilities">All vulnerabilities →</a>
+    </div>
+  </div>
+</section>
+{{end}}
+
+<details class="card">
+  <summary>Details: packages, automatic updates, containers and the agent</summary>
+  {{with .Packages}}
+  <h3>Packages</h3>
+  <dl class="kv">
     <dt>Pending</dt><dd>{{.Pending}}</dd>
-    <dt>Security</dt><dd>{{.PendingSecurity}}{{with .Details}} — {{join . ", "}}{{end}}</dd>
+    <dt>Security</dt><dd>{{.PendingSecurity}}{{with .Details}}: {{join . ", "}}{{end}}</dd>
     {{with extra . "held"}}<dt>Held</dt><dd>{{.}}</dd>{{end}}
     {{with extra . "phased"}}<dt>Phased</dt><dd>{{.}}</dd>{{end}}
     <dt>Lists updated</dt><dd>{{rfc3339 (extra . "lists_updated")}}</dd>
     <dt>Installed</dt><dd>{{extra . "installed"}} packages</dd>
   </dl>
-</section>
-{{end}}{{end}}
-{{end}}
-
-{{with .UpdatePolicy}}
-<section class="card">
-  <h2>Automatic updates</h2>
-  <dl>
+  {{end}}
+  {{with $r.UpdatePolicy}}
+  <h3>Automatic updates</h3>
+  <dl class="kv">
     <dt>unattended-upgrades</dt><dd>{{if .Installed}}installed{{else}}not installed{{end}}, {{if .UnattendedUpgrades}}enabled{{else}}disabled{{end}}</dd>
     <dt>apt timers</dt><dd>{{if .TimersEnabled}}enabled{{else}}disabled{{end}}</dd>
     <dt>Automatic reboot</dt><dd>{{if .AutoReboot}}on at {{.AutoRebootTime}}{{if .AutoRebootWithUsers}} (even with users logged in){{end}}{{else}}off{{end}}</dd>
     <dt>Last run</dt><dd>{{ts .LastRun}} {{with .LastResult}}({{.}}){{end}}{{if .LastUpgraded}}, {{.LastUpgraded}} upgraded{{end}}</dd>
     {{with .Origins}}<dt>Origins</dt><dd>{{join . ", "}}</dd>{{end}}
   </dl>
-</section>
-{{end}}
-
-{{with .RebootRequired}}{{if .Required}}
-<section class="card">
-  <h2>Reboot required</h2>
-  <p>Since {{ts .Since}}{{with .Packages}} for {{join . ", "}}{{end}}</p>
-</section>
-{{end}}{{end}}
-
-{{with $.Groups}}
-{{if or (index . "ha-core") (index . "ha-supervisor") (index . "ha-app") (index . "ha-update-entity") (index . "os")}}
-<section class="card">
-  <h2>Versions</h2>
-  <div class="scroll"><table>
-    <thead><tr><th>Component</th><th>Installed</th><th>Latest</th></tr></thead>
-    <tbody>
-    {{range index . "os"}}<tr><td>OS ({{.Name}})</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
-    {{range index . "kernel"}}<tr><td>Kernel</td><td>{{.Installed}}</td><td></td></tr>{{end}}
-    {{range index . "container-engine"}}<tr><td>{{.Name}}</td><td>{{.Installed}}</td><td>{{with extra . "rootless"}}rootless{{end}}</td></tr>{{end}}
-    {{range index . "ha-core"}}<tr><td>Home Assistant Core</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
-    {{range index . "ha-supervisor"}}<tr><td>Supervisor</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
-    {{range index . "ha-app"}}<tr><td>{{or (extra . "title") .Name}}</td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}</td></tr>{{end}}
-    {{range index . "ha-update-entity"}}<tr><td>{{or (extra . "title") .Name}}<span class="sub mono">{{.Name}}</span></td><td>{{.Installed}}</td><td>{{.Latest}}{{if .UpdateAvailable}} ⬆{{end}}{{with extra . "skipped"}} <span class="muted small">(skipped)</span>{{end}}</td></tr>{{end}}
-    </tbody>
-  </table></div>
-</section>
-{{end}}
-
-{{with index . "container"}}
-<section class="card">
-  <h2>Containers</h2>
-  <div class="scroll"><table>
-    <thead><tr><th>Container</th><th>Version</th><th>State</th><th>After reboot</th></tr></thead>
-    <tbody>
-    {{range .}}<tr>
-      <td><strong>{{.Name}}</strong>{{with extra . "compose_project"}} <span class="muted small">({{.}})</span>{{end}}<span class="sub mono">{{.Image}}</span></td>
-      <td>{{.Installed}}</td>
+  {{end}}
+  {{with $r.RebootRequired}}{{if .Required}}<h3>Reboot required</h3><p class="small">Since {{ts .Since}}{{with .Packages}} for {{join . ", "}}{{end}}</p>{{end}}{{end}}
+  {{with .Containers}}
+  <h3>Containers</h3>
+  <div class="scroll"><table class="t">
+    <thead><tr><th>Container</th><th>Image</th><th>State</th><th>After reboot</th></tr></thead>
+    <tbody>{{range .}}<tr>
+      <td><strong>{{.Name}}</strong>{{with extra . "compose_project"}} <span class="sub">({{.}})</span>{{end}}</td>
+      <td class="mono">{{.Image}}</td>
       <td>{{extra . "state"}}</td>
-      <td>{{if eq (extra . "starts_on_boot") "true"}}starts{{else}}<span class="warn-text">stays down</span>{{end}}<span class="sub">{{or (extra . "systemd_unit") (extra . "restart_policy") "no policy"}}</span></td>
-    </tr>{{end}}
-    </tbody>
+      <td>{{if eq (extra . "starts_on_boot") "true"}}starts{{else}}<span class="t-warn">stays down</span>{{end}}<br><span class="sub">{{or (extra . "systemd_unit") (extra . "restart_policy") "no policy"}}</span></td>
+    </tr>{{end}}</tbody>
   </table></div>
-</section>
-{{end}}
-{{end}}
-
-{{with $.Row.Vulns}}
-<section class="card">
-  <h2>Vulnerabilities ({{len .}})</h2>
-  <div class="scroll"><table>
-    <thead><tr><th>Vulnerability</th><th>Component</th></tr></thead>
-    <tbody>
-    {{range $i, $v := .}}{{if lt $i 100}}<tr>
-      <td class="nowrap"><a href="{{vulnurl $v.ID}}" rel="noopener" target="_blank">{{$v.ID}}</a><br>
-        <span class="sev {{sevclass $v.Severity}}">{{$v.Severity}}</span>{{if $v.CVSS}} <span class="muted small">{{printf "%.1f" $v.CVSS}}</span>{{end}}</td>
-      <td>{{$v.Component}} <span class="muted">{{$v.Version}}</span><span class="sub mono">{{$v.Where}}</span></td>
-    </tr>{{end}}{{end}}
-    </tbody>
-  </table></div>
-  {{if gt (len .) 100}}<p class="muted small">Showing the 100 most severe.</p>{{end}}
-</section>
-{{end}}
-
-<section class="card">
-  <h2>Backups</h2>
-  {{with .Backups}}
-  <div class="scroll"><table>
-    <thead><tr><th>Name</th><th>Last success</th><th>Where</th></tr></thead>
-    <tbody>
-    {{range .}}<tr><td>{{or .Name .Type}}</td><td>{{ts .LastSuccess}}</td><td>{{or .Location "–"}}{{if .Offsite}} (offsite){{end}}</td></tr>{{end}}
-    </tbody>
-  </table></div>
-  {{else}}<p class="muted">No backups reported.</p>{{end}}
-</section>
-
-<section class="card">
-  <h2>Agent</h2>
-  <dl>
-    <dt>Host id</dt><dd class="mono">{{$.Row.Host.ID}}</dd>
-    <dt>Enrolled</dt><dd>{{ts (ptr $.Row.Host.CreatedAt)}}</dd>
-    <dt>Secret</dt><dd>{{if $.Row.Host.SecretRotatedAt.IsZero}}from enrollment{{else}}rotated {{ts (ptr $.Row.Host.SecretRotatedAt)}}{{end}}{{if $.Row.Host.RotateRequested}} · <strong>rotation requested</strong>, happens on the next report{{end}}</dd>
+  {{end}}
+  <h3>Agent</h3>
+  <dl class="kv">
+    <dt>Host id</dt><dd class="mono">{{$h.ID}}</dd>
+    <dt>Enrolled</dt><dd>{{ts (ptr $h.CreatedAt)}}</dd>
+    <dt>Secret</dt><dd>{{if $h.SecretRotatedAt.IsZero}}from enrollment{{else}}rotated {{ts (ptr $h.SecretRotatedAt)}}{{end}}{{if $h.RotateRequested}} · <strong>rotation requested</strong>, happens on the next report{{end}}</dd>
   </dl>
-  {{if not $.Row.Host.Revoked}}
-  <div class="actions host-actions">
-    <form method="post" action="/hosts/{{$.Row.Host.ID}}/rotate"><button class="small-btn ghost">Rotate secret</button></form>
-    <details class="danger"><summary class="small-btn ghost">Revoke host…</summary>
-      <p class="small">The agent's reports will be rejected and its alerts closed. To bring it back, enroll it again with a new token.</p>
-      <form method="post" action="/hosts/{{$.Row.Host.ID}}/revoke"><button class="small-btn danger-btn">Revoke {{$.Row.Host.SiteName}} / {{$.Row.Host.Hostname}}</button></form>
-    </details>
+  {{if not $h.Revoked}}
+  <div class="actions">
+    <form method="post" action="/hosts/{{$h.ID}}/rotate"><button class="btn small ghost">Rotate secret</button></form>
+    <form method="post" action="/hosts/{{$h.ID}}/revoke" data-confirm="Revoke {{.Name}}? Its reports will be rejected and its alerts closed. To bring it back, add it again."><button class="btn small ghost">Revoke host</button></form>
   </div>
   {{end}}
-</section>
-
-<details class="card">
-  <summary>Raw report</summary>
-  <pre>{{$.Raw}}</pre>
 </details>
 {{else}}
-<section class="card"><p>No report received yet.</p></section>
+<section class="card"><p class="muted">No report received yet.</p></section>
 {{end}}
 {{template "foot" .Version}}

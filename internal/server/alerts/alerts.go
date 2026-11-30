@@ -79,7 +79,7 @@ func Silenced(a store.Alert, t time.Time) bool {
 
 func (e *Engine) item(a store.Alert, host store.HostSummary) notify.Item {
 	return notify.Item{
-		AlertID: a.ID, Host: host.Hostname, HostID: host.ID, Site: host.SiteName, Key: a.Key,
+		AlertID: a.ID, Host: host.DisplayName(), Hostname: host.Hostname, HostID: host.ID, Tags: host.Tags, Key: a.Key,
 		Level: status.Level(a.Level).String(), Title: a.Title, Detail: a.Detail, OpenedAt: a.OpenedAt,
 		URL: e.hostURL(host.ID),
 	}
@@ -193,7 +193,7 @@ func (e *Engine) publishState(ctx context.Context, host store.HostSummary, open 
 		return
 	}
 	now := e.now()
-	state := notify.HostState{HostID: host.ID, Host: host.Hostname, Site: host.SiteName, Kind: host.Kind,
+	state := notify.HostState{HostID: host.ID, Name: host.DisplayName(), Hostname: host.Hostname, Tags: host.Tags, Kind: host.Kind,
 		AgentVersion: host.AgentVersion, Level: "ok", OpenAlerts: len(open), Areas: map[string]string{},
 		Alerts: []notify.AlertState{}, URL: e.hostURL(host.ID), Revoked: host.Revoked}
 	if !host.LastSeen.IsZero() {
@@ -301,7 +301,7 @@ func (e *Engine) DigestDue(ctx context.Context) (bool, string) {
 
 // SendDigest sends the daily summary of open, unsilenced alerts if it is
 // due. thresholds returns the thresholds for a site.
-func (e *Engine) SendDigest(ctx context.Context, thresholds func(siteID int64) status.Thresholds) error {
+func (e *Engine) SendDigest(ctx context.Context, thresholds func(h store.Host) status.Thresholds) error {
 	due, date := e.DigestDue(ctx)
 	if !due {
 		return nil
@@ -323,7 +323,7 @@ func (e *Engine) SendDigest(ctx context.Context, thresholds func(siteID int64) s
 	crit := 0
 	for _, a := range open {
 		h, ok := byID[a.HostID]
-		if !ok || h.Revoked || Silenced(a, now) || now.Sub(a.OpenedAt) < GracePeriod(a.Key, thresholds(h.SiteID)) {
+		if !ok || h.Revoked || Silenced(a, now) || now.Sub(a.OpenedAt) < GracePeriod(a.Key, thresholds(h.Host)) {
 			continue
 		}
 		if a.Level >= int(status.Crit) {
@@ -335,9 +335,6 @@ func (e *Engine) SendDigest(ctx context.Context, thresholds func(siteID int64) s
 		sort.SliceStable(items, func(i, j int) bool {
 			if items[i].Level != items[j].Level {
 				return items[i].Level == "crit"
-			}
-			if items[i].Site != items[j].Site {
-				return items[i].Site < items[j].Site
 			}
 			return items[i].Host < items[j].Host
 		})

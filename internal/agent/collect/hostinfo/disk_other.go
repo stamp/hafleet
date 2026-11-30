@@ -4,6 +4,6 @@ package hostinfo
 
 import "errors"
 
-func diskFreePct(string) (float64, error) {
-	return 0, errors.New("disk usage only supported on linux")
+func diskUsage(string) (float64, uint64, uint64, error) {
+	return 0, 0, 0, errors.New("disk usage only supported on linux")
 }

@@ -1,0 +1,42 @@
+{{template "head" .}}
+<h1>Settings</h1>
+{{with .Error}}<p class="error">{{.}}</p>{{end}}
+
+<section class="card">
+  <div class="card-head"><h2>Tags</h2><span class="sub">Group hosts for filters and thresholds. A host can have several.</span></div>
+  {{range .TagList}}
+  <details class="dest">
+    <summary class="row between"><span><strong>{{.Name}}</strong> <span class="sub">· {{plural .Hosts "host" "hosts"}}</span></span><span class="sub small">{{if ne .Overrides "{}"}}own thresholds{{else}}default thresholds{{end}}</span></summary>
+    <div class="grid2">
+      <form method="post" action="/settings/tags/{{.ID}}/settings" class="stack tight">
+        <label class="field"><span>Thresholds</span><textarea name="settings" spellcheck="false">{{.Overrides}}</textarea></label>
+        <span class="hint">JSON with the fields to change, e.g. <code>{"disk_warn_gb": 4, "ha_backup_max_age": "8d"}</code>. A host with several tags gets them in name order. {} uses the defaults.</span>
+        <div><button class="btn small primary">Save thresholds</button></div>
+      </form>
+      <div class="stack tight">
+        <form method="post" action="/settings/tags/{{.ID}}/rename" class="row"><input name="name" value="{{.Name}}" aria-label="Tag name"><button class="btn small">Rename</button></form>
+        <form method="post" action="/settings/tags/{{.ID}}/delete" data-confirm="Delete the tag {{.Name}}? It is removed from {{plural .Hosts "host" "hosts"}}."><button class="btn small ghost">Delete tag</button></form>
+      </div>
+    </div>
+  </details>
+  {{else}}<p class="muted">No tags yet.</p>{{end}}
+  <form method="post" action="/settings/tags" class="row"><input name="name" placeholder="New tag" aria-label="New tag"><button class="btn small">Create tag</button></form>
+  <details class="fold"><summary>Default thresholds</summary><pre class="code">{{.Defaults}}</pre></details>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Unused onboarding links</h2><a class="btn small primary" href="/hosts/new">+ Add host</a></div>
+  {{range .Tokens}}
+  <div class="row between listrow">
+    <span>{{or .Name "unnamed"}}{{range .Tags}} <span class="tag">{{.}}</span>{{end}}<br><span class="sub small">created {{ts (ptr .CreatedAt)}} · expires {{ts (ptr .ExpiresAt)}}</span></span>
+    <form method="post" action="/settings/tokens/{{.ID}}/delete"><button class="btn small ghost">Delete</button></form>
+  </div>
+  {{else}}<p class="muted">None.</p>{{end}}
+</section>
+
+<section class="card">
+  <h2>Sessions</h2>
+  <p class="sub">Ends every portal session, this one included. Changing the admin token does the same.</p>
+  <form method="post" action="/logout-all"><button class="btn small ghost">Log out everywhere</button></form>
+</section>
+{{template "foot" .Version}}

@@ -1,0 +1,15 @@
+configuration:
+  enroll:
+    name: Onboarding link
+    description: The link from hafleet's "Add a host" page. Only needed for the first start.
+  server:
+    name: Server URL
+    description: Only if you enroll with a separate token instead of a link.
+  enroll_token:
+    name: Enrollment token
+    description: Only if you enroll with a separate token instead of a link.
+  interval_minutes:
+    name: Report interval (minutes)
+    description: 0 uses the interval set on the server.
+  log_level:
+    name: Log level

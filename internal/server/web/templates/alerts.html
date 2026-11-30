@@ -1,38 +1,75 @@
-{{template "head" "Alerts"}}
-{{$now := .Now}}
-<h1>Alerts</h1>
-{{if not .Open}}
-<div class="card"><p>No open alerts.</p></div>
-{{else}}
-<section class="card">
-  <h2>Open ({{len .Open}})</h2>
-  <ul class="problems">
-  {{range .Open}}
-    <li class="{{level (lvl .Alert.Level)}}">
-      {{template "dot" (lvl .Alert.Level)}}<strong>{{.Alert.Title}}</strong>
-      <br><a href="/hosts/{{.Host.ID}}">{{.Host.SiteName}}</a> <span class="muted">· {{.Host.Hostname}} · open {{since $now .Alert.OpenedAt}}</span>
-      {{with .Alert.Detail}}<br><span class="muted small">{{.}}</span>{{end}}
-      <div class="alert-meta">{{template "alertactions" (dict "Alert" .Alert "Now" $now "Back" "/alerts")}}</div>
-    </li>
-  {{end}}
-  </ul>
-</section>
-{{end}}
+{{template "head" .}}
+<div class="page-head">
+  <div>
+    <h1>Alerts</h1>
+    <p>{{if .List}}Open alerts, and those closed in the last week.{{else}}The same alert on several hosts lines up in one row.{{end}}</p>
+  </div>
+  <div class="row">
+    {{template "tagfilter" (dict "Tag" .Tag "Tags" .Tags "Keep" (dict "acked" (ternary .ShowAcked "1" "0") "view" (ternary .List "list" "")))}}
+    {{if not .List}}<a class="switch{{if .ShowAcked}} on{{end}}" href="{{.AckHref}}" role="switch" aria-checked="{{.ShowAcked}}"><i></i>Show acknowledged</a>{{end}}
+    <a class="btn small ghost" href="{{.ViewHref}}">{{.ViewLabel}}</a>
+  </div>
+</div>
 
-{{with .Closed}}
+{{if .List}}
 <section class="card">
-  <h2>Closed in the last 7 days</h2>
-  <div class="scroll"><table>
-    <thead><tr><th>Alert</th><th>Host</th><th>Open</th><th>Closed</th></tr></thead>
+  <h2>Open</h2>
+  {{if .Open}}
+  <div class="scroll"><table class="t">
+    <thead><tr><th>Alert</th><th>Host</th><th>Open since</th><th></th></tr></thead>
+    <tbody>{{range .Open}}<tr>
+      <td>{{template "dot" (lvl .Alert.Level)}} {{.Alert.Title}}{{with .Alert.Detail}}<br><span class="sub">{{.}}</span>{{end}}</td>
+      <td><a href="/hosts/{{.Host.ID}}">{{.Host.DisplayName}}</a></td>
+      <td class="nowrap">{{since $.Now .Alert.OpenedAt}}</td>
+      <td>{{template "alertactions" (dict "Alert" .Alert "Now" $.Now "Back" "/alerts?view=list")}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<p class="muted">No open alerts.</p>{{end}}
+</section>
+<section class="card">
+  <h2>Closed in the last week</h2>
+  {{if .Closed}}
+  <div class="scroll"><table class="t">
+    <thead><tr><th>Alert</th><th>Host</th><th>Opened</th><th>Closed</th></tr></thead>
+    <tbody>{{range .Closed}}<tr>
+      <td>{{template "dot" (lvl .Alert.Level)}} {{.Alert.Title}}</td>
+      <td><a href="/hosts/{{.Host.ID}}">{{.Host.DisplayName}}</a></td>
+      <td class="nowrap">{{ts (ptr .Alert.OpenedAt)}}</td>
+      <td class="nowrap">{{ts .Alert.ClosedAt}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<p class="muted">Nothing closed this week.</p>{{end}}
+</section>
+{{else}}
+
+<section class="card scroll">
+  <div class="card-head">
+    <h2>Last 14 days</h2>
+    <span class="legend small"><span class="t-crit">critical</span><span class="t-warn">warning</span>{{if .ShowAcked}}<span>grey: acknowledged</span>{{end}}<span>hover a bar for details</span></span>
+  </div>
+  {{if .Lanes}}
+  <div class="tl">
+    {{range .Lanes}}<span class="lane"><a href="/hosts/{{.ID}}">{{.Name}}</a></span>{{template "track" .}}{{end}}
+    {{template "timeaxis" (axis $.Now)}}
+  </div>
+  {{else}}<p class="muted">No alerts in the last 14 days{{with .Tag}} on hosts tagged {{.}}{{end}}.</p>{{end}}
+</section>
+
+{{if .Matrix}}
+<section class="card flush scroll">
+  <table class="matrix">
+    <thead><tr><th>Alert</th>{{range .Cols}}<th class="host"><a href="/hosts/{{.ID}}">{{.Name}}<span class="sub">{{.Sub}}</span></a></th>{{end}}</tr></thead>
     <tbody>
-    {{range .}}<tr>
-      <td>{{template "dot" (lvl .Alert.Level)}}{{.Alert.Title}}</td>
-      <td><a href="/hosts/{{.Host.ID}}">{{.Host.SiteName}}</a> <span class="sub">{{.Host.Hostname}}</span></td>
-      <td>{{ts (ptr .Alert.OpenedAt)}}</td>
-      <td>{{ts .Alert.ClosedAt}}</td>
+    {{range .Matrix}}<tr>
+      <th scope="row">{{.Name}}<span class="sub">{{.Count}}</span></th>
+      {{range .Cells}}<td>{{if .ID}}<span class="cell {{.Class}}" title="{{.Title}}">{{.Text}}</span>{{else}}<span class="cell empty"></span>{{end}}</td>{{end}}
     </tr>{{end}}
     </tbody>
-  </table></div>
+  </table>
 </section>
+{{else}}
+<section class="card"><p class="muted">No open alerts{{if not .ShowAcked}} that need attention{{end}}.</p></section>
+{{end}}
+<p class="sub">Tag and the acknowledged switch are remembered in this browser. Acknowledge or snooze an alert on its host page.</p>
 {{end}}
 {{template "foot" .Version}}

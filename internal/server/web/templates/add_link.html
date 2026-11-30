@@ -1,0 +1,47 @@
+{{template "head" .}}
+<a href="/" class="sub">← Fleet</a>
+<h1>Add a host</h1>
+{{template "steps" .Step}}
+
+<section class="card">
+  <div class="card-head"><h2>Onboarding link for {{.Name}}</h2><span class="sub small">Works once · expires {{ts (ptr .Expires)}}</span></div>
+  <div class="linkbox"><code id="link">{{.Link}}</code><button class="btn primary" type="button" data-copy="link">Copy</button></div>
+  <p class="sub">The link carries the agent address and a single-use code. The agent trades it for its own secret on first contact, so the link is useless afterwards. It is shown only on this page.</p>
+</section>
+
+<section class="card flush">
+  <div class="tabs" role="tablist" data-remember="platform">
+    <button role="tab" id="tab-haos" aria-controls="p-haos" aria-selected="true" type="button">Home Assistant OS</button>
+    <button role="tab" id="tab-docker" aria-controls="p-docker" aria-selected="false" type="button">Docker</button>
+    <button role="tab" id="tab-podman" aria-controls="p-podman" aria-selected="false" type="button">Podman</button>
+  </div>
+  <div class="tabpanel" id="p-haos" role="tabpanel" aria-labelledby="tab-haos">
+    <h2 data-js-hide>Home Assistant OS</h2>
+    <ol>
+      <li><a class="btn small" href="{{.RepoLink}}" target="_blank" rel="noopener">Add the hafleet repository to Home Assistant ↗</a><br><span class="sub">Opens your Home Assistant through my.home-assistant.io with the repository filled in.</span></li>
+      <li>Install <strong>hafleet agent</strong>, open <em>Configuration</em> and paste the link as the onboarding link:
+        <pre class="code" id="haos-opt">enroll: {{.Link}}</pre></li>
+      <li>Start the app. That is all.</li>
+    </ol>
+  </div>
+  <div class="tabpanel" id="p-docker" role="tabpanel" aria-labelledby="tab-docker">
+    <h2 data-js-hide>Docker</h2>
+    <div class="row between"><span>Save as <code>docker-compose.yml</code> and run <code>docker compose up -d</code></span><button class="btn small primary" type="button" data-copy="docker">Copy</button></div>
+    <pre class="code" id="docker">{{.Docker}}</pre>
+    <p class="sub">Or straight on the host: <code id="curl">{{.Curl}}</code> <button class="link small" type="button" data-copy="curl">copy</button></p>
+  </div>
+  <div class="tabpanel" id="p-podman" role="tabpanel" aria-labelledby="tab-podman">
+    <h2 data-js-hide>Podman</h2>
+    <div class="row between"><span>Enable the socket once with <code>sudo systemctl enable --now podman.socket</code>, then:</span><button class="btn small primary" type="button" data-copy="podman">Copy</button></div>
+    <pre class="code" id="podman">{{.Podman}}</pre>
+    <p class="sub">Or straight on the host: <code id="curlp">{{.CurlPodman}}</code> <button class="link small" type="button" data-copy="curlp">copy</button></p>
+  </div>
+</section>
+
+<section class="card" data-poll="/api/v1/enroll-tokens/{{.TokenID}}" data-done="/hosts/new/{{.TokenID}}">
+  <div class="row">
+    <span class="pulse"></span>
+    <div><strong>Waiting for {{.Name}} to report…</strong><br><span class="sub">This page moves on by itself when the agent connects. You can also <a href="/hosts/new/{{.TokenID}}">check now</a>.</span></div>
+  </div>
+</section>
+{{template "foot" .Version}}

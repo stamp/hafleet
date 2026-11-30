@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- New portal: fleet, version matrix, alert matrix and timelines, host page, onboarding links
+- Hosts get a name and tags instead of a site
+- Paste the onboarding link into `enroll`; `server` and `enroll_token` still work
+- Reports free disk in GB and backup sizes per location
+- App icon and logo
+
 ## 0.4.3
 
 - Changelog for the Home Assistant app ([#16](https://github.com/stamp/hafleet/pull/16))

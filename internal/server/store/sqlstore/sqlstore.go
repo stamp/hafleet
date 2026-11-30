@@ -9,9 +9,11 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -27,8 +29,11 @@ var schemaV2 string
 //go:embed schema_v3.sql
 var schemaV3 string
 
+//go:embed schema_v4.sql
+var schemaV4 string
+
 // latestVersion is the schema version this server writes.
-const latestVersion = 3
+const latestVersion = 4
 
 // Store is a SQLite-backed store.Store.
 type Store struct {
@@ -82,25 +87,55 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version > latestVersion {
 		return fmt.Errorf("database schema version %d is newer than this server supports", version)
 	}
+	// A dedicated connection, so foreign keys can be off while tables that
+	// others reference are rebuilt (DROP TABLE would otherwise cascade).
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
 	for _, m := range []struct {
 		version int
 		sql     string
-	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}} {
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}} {
 		if version >= m.version {
 			continue
 		}
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, m.sql); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("apply schema v%d: %w", m.version, err)
+		if err := applyMigration(ctx, conn, m.version, m.sql); err != nil {
+			_, _ = conn.ExecContext(ctx, "PRAGMA foreign_keys = ON")
+			return err
 		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("apply schema v%d: %w", m.version, err)
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+			return err
 		}
 		version = m.version
+	}
+	return nil
+}
+
+func applyMigration(ctx context.Context, conn *sql.Conn, version int, script string) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, script); err != nil {
+		return fmt.Errorf("apply schema v%d: %w", version, err)
+	}
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return err
+	}
+	bad := rows.Next()
+	rows.Close()
+	if bad {
+		return fmt.Errorf("apply schema v%d: foreign key check failed", version)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("apply schema v%d: %w", version, err)
 	}
 	return nil
 }
@@ -114,47 +149,44 @@ func fromTS(n int64) time.Time {
 	return time.Unix(0, n).UTC()
 }
 
-func (s *Store) CreateSite(ctx context.Context, name string, now time.Time) (store.Site, error) {
-	res, err := s.db.ExecContext(ctx, "INSERT INTO sites (name, created_at) VALUES (?, ?)", name, ts(now))
-	if err != nil {
-		if isUnique(err) {
-			return store.Site{}, store.ErrConflict
-		}
-		return store.Site{}, fmt.Errorf("create site: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return store.Site{}, err
-	}
-	return store.Site{ID: id, Name: name, CreatedAt: now.UTC()}, nil
-}
-
-func (s *Store) ListSites(ctx context.Context) ([]store.Site, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, name, created_at FROM sites ORDER BY name")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []store.Site
-	for rows.Next() {
-		var site store.Site
-		var created int64
-		if err := rows.Scan(&site.ID, &site.Name, &created); err != nil {
-			return nil, err
-		}
-		site.CreatedAt = fromTS(created)
-		out = append(out, site)
-	}
-	return out, rows.Err()
-}
-
 // isUnique reports whether err is a UNIQUE constraint violation.
 func isUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
-func (s *Store) RenameSite(ctx context.Context, id int64, name string) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE sites SET name = ? WHERE id = ?", name, id)
+func (s *Store) ListTags(ctx context.Context) ([]store.Tag, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, name, created_at FROM tags ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []store.Tag{}
+	for rows.Next() {
+		var t store.Tag
+		var created int64
+		if err := rows.Scan(&t.ID, &t.Name, &created); err != nil {
+			return nil, err
+		}
+		t.CreatedAt = fromTS(created)
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CreateTag(ctx context.Context, name string, now time.Time) (store.Tag, error) {
+	res, err := s.db.ExecContext(ctx, "INSERT INTO tags (name, created_at) VALUES (?, ?)", name, ts(now))
+	if isUnique(err) {
+		return store.Tag{}, store.ErrConflict
+	}
+	if err != nil {
+		return store.Tag{}, fmt.Errorf("create tag: %w", err)
+	}
+	id, err := res.LastInsertId()
+	return store.Tag{ID: id, Name: name, CreatedAt: now.UTC()}, err
+}
+
+func (s *Store) RenameTag(ctx context.Context, id int64, name string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE tags SET name = ? WHERE id = ?", name, id)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -167,30 +199,8 @@ func (s *Store) RenameSite(ctx context.Context, id int64, name string) error {
 	return nil
 }
 
-func (s *Store) ListEnrollTokens(ctx context.Context, siteID int64, now time.Time) ([]store.EnrollToken, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT token_hash, created_at, expires_at FROM enroll_tokens
-		 WHERE site_id = ? AND used_at IS NULL AND expires_at > ?
-		 ORDER BY created_at DESC`, siteID, ts(now))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []store.EnrollToken
-	for rows.Next() {
-		var hash []byte
-		var created, expires int64
-		if err := rows.Scan(&hash, &created, &expires); err != nil {
-			return nil, err
-		}
-		out = append(out, store.EnrollToken{ID: hex.EncodeToString(hash), SiteID: siteID, CreatedAt: fromTS(created), ExpiresAt: fromTS(expires)})
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) DeleteEnrollToken(ctx context.Context, siteID int64, hash []byte) error {
-	res, err := s.db.ExecContext(ctx,
-		"DELETE FROM enroll_tokens WHERE site_id = ? AND token_hash = ? AND used_at IS NULL", siteID, hash)
+func (s *Store) DeleteTag(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM tags WHERE id = ?", id)
 	if err != nil {
 		return err
 	}
@@ -200,19 +210,157 @@ func (s *Store) DeleteEnrollToken(ctx context.Context, siteID int64, hash []byte
 	return nil
 }
 
-func (s *Store) CreateEnrollToken(ctx context.Context, siteID int64, hash []byte, expires, now time.Time) error {
-	var exists int
-	err := s.db.QueryRowContext(ctx, "SELECT 1 FROM sites WHERE id = ?", siteID).Scan(&exists)
+func (s *Store) TagSettings(ctx context.Context, id int64) ([]byte, error) {
+	var b []byte
+	err := s.db.QueryRowContext(ctx,
+		"SELECT ts.settings FROM tags t LEFT JOIN tag_settings ts ON ts.tag_id = t.id WHERE t.id = ?", id).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
-		return store.ErrNotFound
+		return nil, store.ErrNotFound
 	}
+	return b, err
+}
+
+func (s *Store) SetTagSettings(ctx context.Context, id int64, b []byte, now time.Time) error {
+	if _, err := s.TagSettings(ctx, id); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO tag_settings (tag_id, settings, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT (tag_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`,
+		id, b, ts(now))
+	return err
+}
+
+func normTags(tags []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, t := range tags {
+		t = strings.TrimSpace(t)
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// setHostTags replaces a host's tags, creating missing ones.
+func setHostTags(ctx context.Context, tx execer, id string, tags []string, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM host_tags WHERE host_id = ?", id); err != nil {
+		return err
+	}
+	for _, name := range normTags(tags) {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO tags (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO NOTHING", name, ts(now)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO host_tags (host_id, tag_id) SELECT ?, id FROM tags WHERE name = ?", id, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) SetHostTags(ctx context.Context, id string, tags []string, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx,
-		"INSERT INTO enroll_tokens (token_hash, site_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-		hash, siteID, ts(now), ts(expires))
+	defer tx.Rollback()
+	var one int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM hosts WHERE id = ?", id).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if err := setHostTags(ctx, tx, id, tags, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SetHostName(ctx context.Context, id, name string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE hosts SET name = ? WHERE id = ?", name, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+const tokenColumns = "token_hash, name, tags, created_at, expires_at, used_at, host_id"
+
+func scanToken(sc interface{ Scan(...any) error }) (store.EnrollToken, error) {
+	var t store.EnrollToken
+	var hash []byte
+	var tags string
+	var created, expires int64
+	var used sql.NullInt64
+	var hostID sql.NullString
+	if err := sc.Scan(&hash, &t.Name, &tags, &created, &expires, &used, &hostID); err != nil {
+		return t, err
+	}
+	t.ID, t.CreatedAt, t.ExpiresAt, t.HostID = hex.EncodeToString(hash), fromTS(created), fromTS(expires), hostID.String
+	if used.Valid {
+		u := fromTS(used.Int64)
+		t.UsedAt = &u
+	}
+	if err := json.Unmarshal([]byte(tags), &t.Tags); err != nil || t.Tags == nil {
+		t.Tags = []string{}
+	}
+	return t, nil
+}
+
+func (s *Store) CreateEnrollToken(ctx context.Context, hash []byte, name string, tags []string, expires, now time.Time) error {
+	b, _ := json.Marshal(normTags(tags))
+	_, err := s.db.ExecContext(ctx,
+		"INSERT INTO enroll_tokens (token_hash, name, tags, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+		hash, name, string(b), ts(now), ts(expires))
 	return err
+}
+
+func (s *Store) ListEnrollTokens(ctx context.Context, now time.Time) ([]store.EnrollToken, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT "+tokenColumns+" FROM enroll_tokens WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at DESC", ts(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.EnrollToken
+	for rows.Next() {
+		t, err := scanToken(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetEnrollToken(ctx context.Context, hash []byte) (store.EnrollToken, error) {
+	t, err := scanToken(s.db.QueryRowContext(ctx, "SELECT "+tokenColumns+" FROM enroll_tokens WHERE token_hash = ?", hash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, store.ErrNotFound
+	}
+	return t, err
+}
+
+func (s *Store) DeleteEnrollToken(ctx context.Context, hash []byte) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM enroll_tokens WHERE token_hash = ? AND used_at IS NULL", hash)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) Enroll(ctx context.Context, hash []byte, h store.Host, now time.Time) (store.Host, error) {
@@ -222,41 +370,52 @@ func (s *Store) Enroll(ctx context.Context, hash []byte, h store.Host, now time.
 	}
 	defer tx.Rollback()
 
+	var tags string
 	err = tx.QueryRowContext(ctx,
-		`UPDATE enroll_tokens SET used_at = ?
+		`UPDATE enroll_tokens SET used_at = ?, host_id = ?
 		 WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?
-		 RETURNING site_id`,
-		ts(now), hash, ts(now)).Scan(&h.SiteID)
+		 RETURNING name, tags`,
+		ts(now), h.ID, hash, ts(now)).Scan(&h.Name, &tags)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Host{}, store.ErrTokenInvalid
 	}
 	if err != nil {
 		return store.Host{}, fmt.Errorf("consume token: %w", err)
 	}
-
+	if err := json.Unmarshal([]byte(tags), &h.Tags); err != nil {
+		h.Tags = nil
+	}
+	h.Tags = normTags(h.Tags)
 	h.CreatedAt = now.UTC()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO hosts (id, site_id, hostname, kind, agent_version, secret, created_at)
+		`INSERT INTO hosts (id, name, hostname, kind, agent_version, secret, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		h.ID, h.SiteID, h.Hostname, h.Kind, h.AgentVersion, h.Secret, ts(now)); err != nil {
+		h.ID, h.Name, h.Hostname, h.Kind, h.AgentVersion, h.Secret, ts(now)); err != nil {
 		return store.Host{}, fmt.Errorf("create host: %w", err)
+	}
+	if err := setHostTags(ctx, tx, h.ID, h.Tags, now); err != nil {
+		return store.Host{}, fmt.Errorf("tag host: %w", err)
 	}
 	return h, tx.Commit()
 }
 
-const hostColumns = "h.id, h.site_id, h.hostname, h.kind, h.agent_version, h.secret, h.created_at, h.last_seen, h.revoked, h.next_secret, h.rotate_requested, h.secret_rotated_at"
+const hostColumns = "h.id, h.name, h.hostname, h.kind, h.agent_version, h.secret, h.created_at, h.last_seen, h.revoked, h.next_secret, h.rotate_requested, h.secret_rotated_at, " +
+	"(SELECT json_group_array(name) FROM (SELECT t.name FROM host_tags ht JOIN tags t ON t.id = ht.tag_id WHERE ht.host_id = h.id ORDER BY t.name))"
 
-func scanHost(sc interface{ Scan(...any) error }, extra ...any) (store.Host, error) {
+func scanHost(sc interface{ Scan(...any) error }) (store.Host, error) {
 	var h store.Host
 	var created, seen, rotated int64
 	var revoked, rotate int
-	dest := append([]any{&h.ID, &h.SiteID, &h.Hostname, &h.Kind, &h.AgentVersion, &h.Secret, &created, &seen, &revoked,
-		&h.NextSecret, &rotate, &rotated}, extra...)
-	if err := sc.Scan(dest...); err != nil {
+	var tags string
+	if err := sc.Scan(&h.ID, &h.Name, &h.Hostname, &h.Kind, &h.AgentVersion, &h.Secret, &created, &seen, &revoked,
+		&h.NextSecret, &rotate, &rotated, &tags); err != nil {
 		return store.Host{}, err
 	}
 	h.CreatedAt, h.LastSeen, h.Revoked = fromTS(created), fromTS(seen), revoked != 0
 	h.RotateRequested, h.SecretRotatedAt = rotate != 0, fromTS(rotated)
+	if err := json.Unmarshal([]byte(tags), &h.Tags); err != nil || h.Tags == nil {
+		h.Tags = []string{}
+	}
 	return h, nil
 }
 
@@ -310,19 +469,18 @@ func (s *Store) GetHost(ctx context.Context, id string) (store.Host, error) {
 
 func (s *Store) ListHosts(ctx context.Context) ([]store.HostSummary, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT "+hostColumns+", s.name FROM hosts h JOIN sites s ON s.id = h.site_id ORDER BY s.name, h.hostname")
+		"SELECT "+hostColumns+" FROM hosts h ORDER BY lower(CASE WHEN h.name = '' THEN h.hostname ELSE h.name END), h.id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []store.HostSummary
 	for rows.Next() {
-		var site string
-		h, err := scanHost(rows, &site)
+		h, err := scanHost(rows)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, store.HostSummary{Host: h, SiteName: site})
+		out = append(out, store.HostSummary{Host: h})
 	}
 	return out, rows.Err()
 }
@@ -384,33 +542,55 @@ func (s *Store) PruneReports(ctx context.Context, cutoff time.Time) (int64, erro
 	return res.RowsAffected()
 }
 
-func (s *Store) SiteSettings(ctx context.Context, siteID int64) ([]byte, error) {
-	var exists int
-	if err := s.db.QueryRowContext(ctx, "SELECT 1 FROM sites WHERE id = ?", siteID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
-		return nil, store.ErrNotFound
-	} else if err != nil {
-		return nil, err
+func (s *Store) AddEvents(ctx context.Context, events []store.Event) error {
+	if len(events) == 0 {
+		return nil
 	}
-	var b []byte
-	err := s.db.QueryRowContext(ctx, "SELECT settings FROM site_settings WHERE site_id = ?", siteID).Scan(&b)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return b, err
-}
-
-func (s *Store) SetSiteSettings(ctx context.Context, siteID int64, b []byte, now time.Time) error {
-	var exists int
-	if err := s.db.QueryRowContext(ctx, "SELECT 1 FROM sites WHERE id = ?", siteID).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
-		return store.ErrNotFound
-	} else if err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO site_settings (site_id, settings, updated_at) VALUES (?, ?, ?)
-		 ON CONFLICT(site_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`,
-		siteID, b, ts(now))
-	return err
+	defer tx.Rollback()
+	for _, e := range events {
+		if e.Detail == "" {
+			e.Detail = "{}"
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO events (host_id, at, kind, key, detail) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (host_id, kind, key, at) DO NOTHING`,
+			e.HostID, ts(e.At), e.Kind, e.Key, e.Detail); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ListEvents(ctx context.Context, hostID string, since time.Time) ([]store.Event, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT id, host_id, at, kind, key, detail FROM events WHERE host_id = ? AND at >= ? ORDER BY at, id", hostID, ts(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.Event
+	for rows.Next() {
+		var e store.Event
+		var at int64
+		if err := rows.Scan(&e.ID, &e.HostID, &at, &e.Kind, &e.Key, &e.Detail); err != nil {
+			return nil, err
+		}
+		e.At = fromTS(at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) PruneEvents(ctx context.Context, cutoff time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM events WHERE at < ?", ts(cutoff))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func nullTS(t *time.Time) any {

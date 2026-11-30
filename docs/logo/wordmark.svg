@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 100" role="img" aria-label="hafleet">
+  <g transform="translate(10 18) scale(1)">
+    <rect width="64" height="64" rx="14" fill="#1d4ed8"/>
+    <path d="M13 31 L32 14 L51 31" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M19 28 V48 a2 2 0 0 0 2 2 H43 a2 2 0 0 0 2 -2 V28" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M24 40 H40" stroke="#9cc0ff" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="24" cy="40" r="3.3" fill="#3ccf82"/>
+    <circle cx="32" cy="40" r="3.3" fill="#3ccf82"/>
+    <circle cx="40" cy="40" r="3.3" fill="#f0a52a"/>
+  </g>
+  <text x="88" y="63" font-family="DejaVu Sans, Inter, Arial, sans-serif" font-size="38" font-weight="700" fill="#1d4ed8" letter-spacing="-1">hafleet</text>
+</svg>

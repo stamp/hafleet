@@ -15,8 +15,9 @@ complete example is in
 | `components[]` | Anything with a version: OS, kernel, apt package set, containers, HA Core, Supervisor, apps, update entities |
 | `update_policy` | unattended-upgrades state, including automatic reboot (Linux) |
 | `reboot_required` | Whether a reboot is pending, since when and for which packages |
-| `backups[]` | Backup sources with last success and whether they are offsite |
-| `health` | Free disk in percent and Supervisor issues |
+| `backups[]` | Backup sources with last success, whether they are offsite, and `size_bytes` of the latest backup |
+| `backup_locations[]` | Home Assistant backup locations (agent 0.5+): `id`, `name`, `offsite`, `automatic`, `count`, `total_bytes`, `latest`, `latest_bytes` |
+| `health` | Free disk in percent, `disk_total_bytes` and `disk_free_bytes` (agent 0.5+), and Supervisor issues |
 | `errors[]` | Collectors that failed; the rest of the report is still valid |
 
 ## Component types

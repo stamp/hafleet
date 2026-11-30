@@ -1,0 +1,45 @@
+{{template "head" .}}
+<div class="page-head">
+  <div>
+    <h1>Fleet</h1>
+    <p>{{.Summary}}</p>
+  </div>
+  <div class="row">
+    {{template "tagfilter" (dict "Tag" .Tag "Tags" .Tags "Keep" (dict))}}
+    <a class="btn primary" href="/hosts/new">+ Add host</a>
+  </div>
+</div>
+
+<div class="grid4">
+  {{range .Tiles}}
+  {{if .Href}}<a class="tile" href="{{.Href}}">{{else}}<div class="tile">{{end}}
+    <span class="label">{{.Label}}</span>
+    <span class="row"><span class="big t-{{.Level}}">{{.Value}}</span></span>
+    <span class="sub">{{.Sub}}</span>
+  {{if .Href}}</a>{{else}}</div>{{end}}
+  {{end}}
+</div>
+
+{{if .Rows}}
+<section class="card flush scroll">
+  <div class="fleet">
+    <div class="tr th"><span>Host</span><span>Online</span><span>Updates</span><span>Backup</span><span>Health</span></div>
+    {{range .Rows}}
+    <a class="tr {{.Level}}" href="/hosts/{{.Row.Host.ID}}">
+      <span><span class="name">{{.Name}}</span><br><span class="sub">{{.Sub}}{{range .Row.Host.Tags}} · <span class="mono">{{.}}</span>{{end}}</span></span>
+      <span class="t-{{.Online.Level}}">{{.Online.Text}}</span>
+      <span>{{if .Updates.Chip}}<span class="chip {{.Updates.Level}}">{{.Updates.Text}}</span>{{else}}<span class="t-{{.Updates.Level}}">{{.Updates.Text}}</span>{{end}}{{with .Updates.Sub}}<br><span class="sub">{{.}}</span>{{end}}</span>
+      <span><span class="t-{{.Backup.Level}}">{{.Backup.Text}}</span>{{with .Backup.Sub}}<br><span class="sub">{{.}}</span>{{end}}</span>
+      <span class="t-{{.Health.Level}}">{{.Health.Text}}</span>
+    </a>
+    {{end}}
+  </div>
+</section>
+{{else}}
+<section class="card">
+  <h2>No hosts{{with .Tag}} tagged {{.}}{{end}}</h2>
+  <p class="muted">Add a host: you get an onboarding link to paste into the agent.</p>
+  <div><a class="btn primary" href="/hosts/new">+ Add host</a></div>
+</section>
+{{end}}
+{{template "foot" .Version}}

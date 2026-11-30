@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/stamp/hafleet/internal/agent/collect/haos"
 	"github.com/stamp/hafleet/internal/agent/collect/hostinfo"
 	"github.com/stamp/hafleet/internal/agent/hostfs"
+	"github.com/stamp/hafleet/internal/api"
 	"github.com/stamp/hafleet/internal/report"
 	"github.com/stamp/hafleet/internal/version"
 )
@@ -42,10 +44,31 @@ func env(key, def string) string {
 
 // haosOptions mirrors the options in apps/haos/config.yaml.
 type haosOptions struct {
+	Enroll          string `json:"enroll"`
 	Server          string `json:"server"`
 	EnrollToken     string `json:"enroll_token"`
 	IntervalMinutes int    `json:"interval_minutes"`
 	LogLevel        string `json:"log_level"`
+}
+
+// applyEnroll sets the server and enrollment token from an onboarding link
+// (<server>/e/<token>), or from a separate server URL and token. An
+// explicit server URL wins over the link's.
+func applyEnroll(cfg *agent.Config, link, server, token string) error {
+	if strings.TrimSpace(link) != "" {
+		s, t, err := api.ParseEnrollLink(link)
+		if err != nil {
+			return err
+		}
+		cfg.Server, cfg.EnrollToken = s, t
+	}
+	if server != "" {
+		cfg.Server = server
+	}
+	if token != "" {
+		cfg.EnrollToken = token
+	}
+	return nil
 }
 
 func main() {
@@ -71,8 +94,9 @@ func run(mode string, once, dump bool) error {
 
 	switch mode {
 	case report.KindLinux:
-		cfg.Server = os.Getenv("HAFLEET_SERVER")
-		cfg.EnrollToken = os.Getenv("HAFLEET_ENROLL_TOKEN")
+		if err := applyEnroll(&cfg, os.Getenv("HAFLEET_ENROLL"), os.Getenv("HAFLEET_SERVER"), os.Getenv("HAFLEET_ENROLL_TOKEN")); err != nil {
+			return fmt.Errorf("HAFLEET_ENROLL: %w", err)
+		}
 		cfg.StateDir = env("HAFLEET_STATE_DIR", "/var/lib/hafleet-agent")
 		if v := os.Getenv("HAFLEET_INTERVAL"); v != "" {
 			d, err := time.ParseDuration(v)
@@ -104,7 +128,9 @@ func run(mode string, once, dump bool) error {
 		if err != nil {
 			return err
 		}
-		cfg.Server, cfg.EnrollToken = opts.Server, opts.EnrollToken
+		if err := applyEnroll(&cfg, opts.Enroll, opts.Server, opts.EnrollToken); err != nil {
+			return fmt.Errorf("enroll: %w", err)
+		}
 		cfg.StateDir = env("HAFLEET_STATE_DIR", "/data")
 		if opts.IntervalMinutes > 0 {
 			cfg.Interval = time.Duration(opts.IntervalMinutes) * time.Minute
