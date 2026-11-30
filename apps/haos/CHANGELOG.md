@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.4.2
+
+- Follow Home Assistant's backup schedule; readable repairs ([#14](https://github.com/stamp/hafleet/pull/14))
+- MQTT discovery: drop the overall Problem entity ([#15](https://github.com/stamp/hafleet/pull/15))
+
+## 0.4.1
+
+- Home Assistant MQTT discovery for host problem entities ([#13](https://github.com/stamp/hafleet/pull/13))
+
+## 0.4.0
+
+- Sites and enrollment tokens in the portal, cookie auth for the API ([#12](https://github.com/stamp/hafleet/pull/12))
+
+## 0.3.0
+
+- Security hardening from review ([#8](https://github.com/stamp/hafleet/pull/8))
+
+## 0.2.0
+
+- M4: vulnerabilities ([#6](https://github.com/stamp/hafleet/pull/6))
+- M3: Home Assistant Core collector (to main) ([#5](https://github.com/stamp/hafleet/pull/5))
+- M5: secret rotation and rollout docs ([#7](https://github.com/stamp/hafleet/pull/7))
+
+## 0.1.0
+
+- M0: server, agent, report schema, CI ([#1](https://github.com/stamp/hafleet/pull/1))
+- M1: Linux agent collectors and portal ([#2](https://github.com/stamp/hafleet/pull/2))
+- M2: rules, alerts and notifications ([#3](https://github.com/stamp/hafleet/pull/3))
