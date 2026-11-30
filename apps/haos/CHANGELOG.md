@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- Changelog for the Home Assistant app ([#16](https://github.com/stamp/hafleet/pull/16))
+- Acknowledged and snoozed alerts no longer colour the host ([#17](https://github.com/stamp/hafleet/pull/17))
+
 ## 0.4.2
 
 - Follow Home Assistant's backup schedule; readable repairs ([#14](https://github.com/stamp/hafleet/pull/14))
