@@ -149,19 +149,59 @@ type backupConfig struct {
 			AgentIDs []string `json:"agent_ids"`
 		} `json:"create_backup"`
 		Schedule struct {
-			Recurrence string `json:"recurrence"`
+			Recurrence string   `json:"recurrence"`
+			Days       []string `json:"days"`
+			Time       *string  `json:"time"`
 		} `json:"schedule"`
 	} `json:"config"`
 }
 
 type issues struct {
-	Issues []struct {
-		Domain   string `json:"domain"`
-		IssueID  string `json:"issue_id"`
-		Severity string `json:"severity"`
-		Ignored  bool   `json:"ignored"`
-		Dismiss  string `json:"dismissed_version"`
-	} `json:"issues"`
+	Issues []repairIssue `json:"issues"`
+}
+
+type repairIssue struct {
+	Domain         string            `json:"domain"`
+	IssueID        string            `json:"issue_id"`
+	Severity       string            `json:"severity"`
+	Ignored        bool              `json:"ignored"`
+	Dismiss        string            `json:"dismissed_version"`
+	TranslationKey string            `json:"translation_key"`
+	Placeholders   map[string]string `json:"translation_placeholders"`
+}
+
+var domainNames = map[string]string{
+	"hacs": "HACS", "homeassistant": "Home Assistant", "hassio": "Supervisor", "mqtt": "MQTT",
+	"zha": "ZHA", "esphome": "ESPHome", "zwave_js": "Z-Wave", "backup": "Backup",
+}
+
+// describe turns a repair into a readable line, e.g.
+// "repair (HACS): restart required, Scheduler component". The issue id is
+// only used when the issue has no translation key. Error and critical
+// repairs end in "[error]" or "[critical]", which the server uses as level.
+func (i repairIssue) describe() string {
+	domain := domainNames[i.Domain]
+	if domain == "" {
+		domain = i.Domain
+	}
+	text := i.IssueID
+	if i.TranslationKey != "" {
+		text = strings.ReplaceAll(i.TranslationKey, "_", " ")
+	}
+	for _, k := range []string{"name", "title", "integration_title", "integration", "addon", "add_on", "entity_id"} {
+		if v := i.Placeholders[k]; v != "" && len(v) <= 80 {
+			text += ", " + v
+			break
+		}
+	}
+	if v := i.Placeholders["version"]; v != "" && len(v) <= 40 {
+		text += " " + v
+	}
+	line := "repair (" + domain + "): " + text
+	if i.Severity == "error" || i.Severity == "critical" {
+		line += " [" + i.Severity + "]"
+	}
+	return line
 }
 
 func str(m map[string]any, k string) string {
@@ -268,7 +308,7 @@ func (c Collector) Collect(ctx context.Context, r *report.Report) error {
 			if i.Ignored || i.Dismiss != "" {
 				continue
 			}
-			r.Health.Issues = append(r.Health.Issues, fmt.Sprintf("repair: %s %s (%s)", i.Domain, i.IssueID, i.Severity))
+			r.Health.Issues = append(r.Health.Issues, i.describe())
 		}
 	}
 	return errors.Join(errs...)
@@ -322,8 +362,19 @@ func (c Collector) backups(cl *client) (*backupResult, error) {
 	agents := newestAgents
 	if confErr == nil && len(conf.Config.CreateBackup.AgentIDs) > 0 {
 		agents = conf.Config.CreateBackup.AgentIDs
-		res.scheduleOff = conf.Config.Schedule.Recurrence == "never"
+		sc := conf.Config.Schedule
+		res.scheduleOff = sc.Recurrence == "never"
 		b.Name = "Automatic backup"
+		if sc.Recurrence != "" {
+			b.Schedule = &report.BackupSchedule{Recurrence: sc.Recurrence, Days: sc.Days}
+			if sc.Time != nil {
+				b.Schedule.Time = *sc.Time
+			}
+		}
+		if info.Next != nil {
+			t := info.Next.UTC()
+			b.NextAttempt = &t
+		}
 	}
 	sort.Strings(agents)
 	b.Location = strings.Join(agents, ",")

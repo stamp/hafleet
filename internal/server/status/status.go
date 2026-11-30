@@ -4,6 +4,7 @@ package status
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -282,6 +283,37 @@ func evalUpdates(h *Host, r *report.Report, now time.Time, th Thresholds, ctx Co
 	}
 }
 
+var weekdays = map[string]int{"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+
+// ScheduleInterval returns the longest time between two runs of a Home
+// Assistant backup schedule, or 0 when there is no usable schedule.
+func ScheduleInterval(s *report.BackupSchedule) time.Duration {
+	if s == nil {
+		return 0
+	}
+	switch s.Recurrence {
+	case "daily":
+		return 24 * time.Hour
+	case "custom_days":
+		var days []int
+		for _, d := range s.Days {
+			if i, ok := weekdays[strings.ToLower(d)]; ok && !slices.Contains(days, i) {
+				days = append(days, i)
+			}
+		}
+		if len(days) == 0 {
+			return 0
+		}
+		slices.Sort(days)
+		gap := 7 - days[len(days)-1] + days[0] // wrap around the week
+		for i := 1; i < len(days); i++ {
+			gap = max(gap, days[i]-days[i-1])
+		}
+		return time.Duration(gap) * 24 * time.Hour
+	}
+	return 0
+}
+
 func evalBackups(h *Host, r *report.Report, now time.Time, th Thresholds) {
 	if len(r.Backups) == 0 {
 		h.add(AreaBackup, "no-backup", Warn, "No backup reported", "Neither Home Assistant backups nor backup status files were found.")
@@ -289,6 +321,7 @@ func evalBackups(h *Host, r *report.Report, now time.Time, th Thresholds) {
 		return
 	}
 	var newest, newestOffsite time.Time
+	offsiteMax := th.OffsiteMaxAge.D()
 	for _, b := range r.Backups {
 		label := b.Type
 		if b.Name != "" {
@@ -303,11 +336,26 @@ func evalBackups(h *Host, r *report.Report, now time.Time, th Thresholds) {
 		}
 		age := now.Sub(*b.LastSuccess)
 		maxAge := th.BackupMaxAge.D()
+		detail := ""
 		if b.Type == "ha-backup" {
 			maxAge = th.HABackupMaxAge.D()
+			// Follow Home Assistant's schedule: a weekly backup is fine at
+			// six days old. The grace on top is what HABackupMaxAge allows
+			// beyond a day.
+			if every := ScheduleInterval(b.Schedule); every > 0 {
+				grace := max(th.HABackupMaxAge.D()-24*time.Hour, 2*time.Hour)
+				maxAge = max(maxAge, every+grace)
+				detail = "Home Assistant's schedule runs every " + Age(every) + "."
+				if b.NextAttempt != nil {
+					detail += " Next run " + b.NextAttempt.UTC().Format("2006-01-02 15:04") + " UTC."
+				}
+			}
+			if b.Offsite {
+				offsiteMax = max(offsiteMax, maxAge)
+			}
 		}
 		if age > maxAge {
-			h.add(AreaBackup, "backup-old:"+label, Crit, "Backup "+label+" is "+Age(age)+" old", "")
+			h.add(AreaBackup, "backup-old:"+label, Crit, "Backup "+label+" is "+Age(age)+" old", detail)
 		}
 		if b.LastSuccess.After(newest) {
 			newest = *b.LastSuccess
@@ -316,8 +364,8 @@ func evalBackups(h *Host, r *report.Report, now time.Time, th Thresholds) {
 			newestOffsite = *b.LastSuccess
 		}
 	}
-	if newestOffsite.IsZero() || now.Sub(newestOffsite) > th.OffsiteMaxAge.D() {
-		h.add(AreaBackup, "no-offsite", Warn, "No recent offsite backup", "No backup stored away from the host in the last "+Age(th.OffsiteMaxAge.D())+".")
+	if newestOffsite.IsZero() || now.Sub(newestOffsite) > offsiteMax {
+		h.add(AreaBackup, "no-offsite", Warn, "No recent offsite backup", "No backup stored away from the host in the last "+Age(offsiteMax)+".")
 	}
 	if newest.IsZero() {
 		h.Backup = "never"
@@ -335,8 +383,22 @@ func evalHealth(h *Host, r *report.Report, th Thresholds) {
 			h.add(AreaHealth, "disk", Warn, fmt.Sprintf("Low disk space (%.0f%% free)", *d), "")
 		}
 	}
+	haBackup := false
+	for _, b := range r.Backups {
+		haBackup = haBackup || (b.Type == "ha-backup" && b.LastSuccess != nil)
+	}
 	for _, issue := range r.Health.Issues {
-		h.add(AreaHealth, "issue:"+issue, Warn, "Home Assistant: "+issue, "")
+		// The Supervisor only sees backups in its own storage, so it
+		// raises this for backups kept only by a cloud backup agent. The
+		// backup checks above already judge Home Assistant's backups.
+		if haBackup && strings.HasPrefix(issue, "issue: no_current_backup/") {
+			continue
+		}
+		level := Warn
+		if strings.HasSuffix(issue, "[critical]") || strings.HasSuffix(issue, "[error]") {
+			level = Crit
+		}
+		h.add(AreaHealth, "issue:"+issue, level, "Home Assistant: "+issue, "")
 	}
 	for _, e := range r.Errors {
 		h.add(AreaHealth, "collector:"+e.Collector, Warn, "Collector "+e.Collector+" failed", e.Message)

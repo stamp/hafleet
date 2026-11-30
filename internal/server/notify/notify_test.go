@@ -290,7 +290,7 @@ func TestMQTTDiscovery(t *testing.T) {
 	seen := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	st := HostState{HostID: "h_1", Host: "homeassistant", Site: "Familjen", Kind: "haos", AgentVersion: "0.3.0",
 		Level: "warn", Problem: "Low disk space", OpenAlerts: 1, ActiveAlerts: 1, LastSeen: &seen,
-		Areas: map[string]string{"online": "ok", "updates": "ok", "backup": "ok", "health": "warn"},
+		Areas:  map[string]string{"online": "ok", "updates": "ok", "backup": "ok", "health": "warn"},
 		Alerts: []AlertState{{ID: 7, Key: "disk", Area: "health", Level: "warn", Title: "Low disk space", OpenedAt: seen}},
 		URL:    "https://hafleet.example/hosts/h_1"}
 	if err := m.PublishHostState(context.Background(), "h_1", st); err != nil {

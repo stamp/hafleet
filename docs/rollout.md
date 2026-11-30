@@ -78,7 +78,8 @@ Mark offsite backups with a JSON file instead (see the README) so the
 
 ## 5. Site thresholds (optional)
 
-A cabin that is offline for days, or a site with weekly backups:
+A cabin that is offline for days, or a site with weekly backups outside
+Home Assistant (Home Assistant's own schedule is picked up automatically):
 
 ```sh
 curl -X PUT -H "Authorization: Bearer $TOKEN" \
