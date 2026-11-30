@@ -207,3 +207,57 @@ func TestShortList(t *testing.T) {
 		t.Fatalf("shortList = %q", got)
 	}
 }
+
+func TestInRange(t *testing.T) {
+	cases := []struct {
+		v, r string
+		want bool
+	}{
+		{"2024.1.5", "< 2024.1.6", true},
+		{"2024.1.6", "< 2024.1.6", false},
+		{"2023.12.0", ">= 2024.1.0, < 2024.1.6", false},
+		{"2024.1.0", ">= 2024.1.0, < 2024.1.6", true},
+		{"2024.2.1", "<= 2024.2.1", true},
+		{"1.0", "= 1.0", true},
+		{"1.0", "", false},
+	}
+	for _, c := range cases {
+		if got := InRange(c.v, c.r); got != c.want {
+			t.Errorf("InRange(%q, %q) = %v", c.v, c.r, got)
+		}
+	}
+}
+
+func TestSecurityChecks(t *testing.T) {
+	r := healthyLinux()
+	r.Components = append(r.Components,
+		report.Component{Type: report.ComponentHACore, Name: "core", Installed: "2026.2.1"},
+		report.Component{Type: report.ComponentHASupervisor, Name: "supervisor", Installed: "2026.11.1"})
+	ctx := Context{
+		Advisories: map[string][]Advisory{
+			"core": {
+				{ID: "GHSA-1", CVE: "CVE-2026-1", Summary: "XSS", Severity: "high", Ranges: []string{"< 2026.3.2"}, Patched: []string{"2026.3.2"}},
+				{ID: "GHSA-2", Summary: "Old bug", Severity: "medium", Ranges: []string{"< 2025.1.0"}},
+			},
+			"supervisor": {{ID: "GHSA-3", Summary: "Info leak", Severity: "medium", Ranges: []string{"< 2026.12.0"}}},
+		},
+		Vulns: []Vuln{
+			{ID: "CVE-2026-9", Severity: "CRITICAL", CVSS: 9.8, Component: "openssl", Version: "3.0.13", Where: "host"},
+			{ID: "CVE-2026-8", Severity: "HIGH", CVSS: 7.5, Component: "zlib", Version: "1.3", Where: "eclipse-mosquitto:2"},
+			{ID: "CVE-2026-7", Severity: "MEDIUM", CVSS: 5.0, Component: "x", Version: "1"},
+		},
+	}
+	h := EvaluateWith(r, now, now, ctx)
+	got := keys(h, Info)
+	if got["ha-advisory:core"] != Crit || got["ha-advisory:supervisor"] != Warn || got["vulns-critical"] != Crit || got["vulns-high"] != Warn {
+		t.Fatalf("checks = %v", got)
+	}
+	for _, c := range h.Checks {
+		if c.Key == "ha-advisory:core" && (!strings.Contains(c.Detail, "GHSA-1 (CVE-2026-1) high: XSS, fixed in 2026.3.2") || strings.Contains(c.Detail, "GHSA-2")) {
+			t.Fatalf("detail = %q", c.Detail)
+		}
+		if c.Key == "vulns-critical" && c.Title != "1 critical vulnerability" {
+			t.Fatalf("title = %q", c.Title)
+		}
+	}
+}

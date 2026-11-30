@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stamp/hafleet/internal/server/alerts"
+	"github.com/stamp/hafleet/internal/server/dtrack"
 	"github.com/stamp/hafleet/internal/server/notify"
 )
 
@@ -66,4 +67,13 @@ func alertConfigFromEnv() (alerts.Config, error) {
 	}
 	c.Location = loc
 	return c, nil
+}
+
+// dtrackFromEnv returns a Dependency-Track client when it is configured.
+func dtrackFromEnv() *dtrack.Client {
+	u, key := os.Getenv("HAFLEET_DTRACK_URL"), os.Getenv("HAFLEET_DTRACK_API_KEY")
+	if u == "" || key == "" {
+		return nil
+	}
+	return &dtrack.Client{URL: u, APIKey: key}
 }

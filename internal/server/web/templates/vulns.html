@@ -1,0 +1,30 @@
+{{template "head" "Vulnerabilities"}}
+<h1>Vulnerabilities</h1>
+{{if not .Enabled}}
+<div class="card">
+  <p>Vulnerability scanning is not configured. Set <code>HAFLEET_DTRACK_URL</code> and
+  <code>HAFLEET_DTRACK_API_KEY</code> on the server to scan host SBOMs and container images with Dependency-Track.</p>
+  <p class="muted">Home Assistant security advisories are checked regardless and show up as alerts.</p>
+</div>
+{{else}}
+<p class="muted">{{if .All}}All severities. <a href="/vulnerabilities">Only critical and high</a>{{else}}Critical and high. <a href="/vulnerabilities?all=1">Show all</a>{{end}}.
+Suppress false positives in Dependency-Track; they disappear here on the next refresh.</p>
+{{if not .Rows}}
+<div class="card"><p>No vulnerabilities found.</p></div>
+{{else}}
+<section class="card">
+  <div class="scroll"><table>
+    <thead><tr><th>Vulnerability</th><th>Component</th><th>Hosts</th></tr></thead>
+    <tbody>
+    {{range .Rows}}<tr>
+      <td class="nowrap"><a href="{{vulnurl .Vuln.ID}}" rel="noopener" target="_blank">{{.Vuln.ID}}</a><br>
+        <span class="sev {{sevclass .Vuln.Severity}}">{{.Vuln.Severity}}</span>{{if .Vuln.CVSS}} <span class="muted small">{{printf "%.1f" .Vuln.CVSS}}</span>{{end}}</td>
+      <td>{{.Vuln.Component}} <span class="muted">{{.Vuln.Version}}</span>{{range .Where}}<span class="sub mono">{{.}}</span>{{end}}</td>
+      <td>{{range $i, $h := .Hosts}}{{if $i}}, {{end}}<a href="/hosts/{{$h.ID}}">{{$h.Hostname}}</a>{{end}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+{{end}}
+{{template "foot" .Version}}

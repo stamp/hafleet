@@ -149,6 +149,7 @@ func EvaluateWith(r *report.Report, lastSeen, now time.Time, ctx Context) Host {
 	}
 
 	evalUpdates(&h, r, now, th, ctx)
+	evalSecurity(&h, r, ctx)
 	evalBackups(&h, r, now, th)
 	evalHealth(&h, r, th)
 	return h
@@ -340,4 +341,85 @@ func evalHealth(h *Host, r *report.Report, th Thresholds) {
 	for _, e := range r.Errors {
 		h.add(AreaHealth, "collector:"+e.Collector, Info, "Collector "+e.Collector+" failed", e.Message)
 	}
+}
+
+func evalSecurity(h *Host, r *report.Report, ctx Context) {
+	for _, c := range r.Components {
+		var kind string
+		switch c.Type {
+		case report.ComponentHACore:
+			kind = "core"
+		case report.ComponentHASupervisor:
+			kind = "supervisor"
+		default:
+			continue
+		}
+		var hits []Advisory
+		worst := OK
+		for _, a := range ctx.Advisories[kind] {
+			if a.Affects(c.Installed) {
+				hits = append(hits, a)
+				if l := severityLevel(a.Severity); l > worst {
+					worst = l
+				}
+			}
+		}
+		if len(hits) == 0 {
+			continue
+		}
+		name := map[string]string{"core": "Home Assistant", "supervisor": "Supervisor"}[kind]
+		var lines []string
+		for _, a := range hits {
+			line := a.ID
+			if a.CVE != "" {
+				line += " (" + a.CVE + ")"
+			}
+			line += " " + strings.ToLower(a.Severity) + ": " + a.Summary
+			if len(a.Patched) > 0 {
+				line += ", fixed in " + strings.Join(a.Patched, ", ")
+			}
+			lines = append(lines, line)
+		}
+		title := fmt.Sprintf("%s %s has %d known security advisories", name, c.Installed, len(hits))
+		if len(hits) == 1 {
+			title = fmt.Sprintf("%s %s has a known security advisory", name, c.Installed)
+		}
+		h.add(AreaUpdates, "ha-advisory:"+kind, worst, title, strings.Join(lines, "; "))
+	}
+
+	// Dependency-Track findings, grouped by severity.
+	var crit, high []Vuln
+	for _, v := range ctx.Vulns {
+		switch strings.ToLower(v.Severity) {
+		case "critical":
+			crit = append(crit, v)
+		case "high":
+			high = append(high, v)
+		}
+	}
+	describe := func(vs []Vuln) string {
+		sort.SliceStable(vs, func(i, j int) bool { return vs[i].CVSS > vs[j].CVSS })
+		var parts []string
+		for i, v := range vs {
+			if i == 5 {
+				parts = append(parts, fmt.Sprintf("and %d more", len(vs)-5))
+				break
+			}
+			parts = append(parts, v.ID+" in "+v.Component+" "+v.Version+" ("+v.Where+")")
+		}
+		return strings.Join(parts, "; ")
+	}
+	if len(crit) > 0 {
+		h.add(AreaUpdates, "vulns-critical", Crit, plural(len(crit), "critical vulnerability", "critical vulnerabilities"), describe(crit))
+	}
+	if len(high) > 0 {
+		h.add(AreaUpdates, "vulns-high", Warn, plural(len(high), "high-severity vulnerability", "high-severity vulnerabilities"), describe(high))
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
 }

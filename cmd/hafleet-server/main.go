@@ -139,7 +139,13 @@ func serve(cfg config, log *slog.Logger) error {
 		AdminToken: cfg.adminToken, Interval: cfg.interval, InsecureCookies: cfg.insecureCookies,
 		Notifier: notifier, Alerts: alertCfg,
 		DisableRegistry: os.Getenv("HAFLEET_REGISTRY_CHECK") == "off",
+		DTrack:          dtrackFromEnv(),
+		Syft:            env("HAFLEET_SYFT", "syft"),
+		GitHubToken:     os.Getenv("HAFLEET_GITHUB_TOKEN"),
 	}, log, nil)
+	if os.Getenv("HAFLEET_DTRACK_URL") != "" && os.Getenv("HAFLEET_DTRACK_API_KEY") == "" {
+		log.Warn("HAFLEET_DTRACK_URL is set but HAFLEET_DTRACK_API_KEY is empty; vulnerability scanning stays off until the key is set")
+	}
 	log.Info("notifications", "channels", channels, "digest", alertCfg.Digest, "timezone", alertCfg.Location.String())
 	go srv.RunBackground(ctx)
 	httpSrv := &http.Server{

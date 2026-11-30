@@ -22,7 +22,7 @@ const (
 	syncEvery     = 5 * time.Minute
 	refreshEvery  = 6 * time.Hour
 	syncTimeout   = 2 * time.Minute
-	refreshTimout = 10 * time.Minute
+	refreshTimout = 60 * time.Minute // image scans can take a while
 )
 
 // registryEntry caches what a tag pointed to when last checked.
@@ -49,8 +49,8 @@ func (s *Server) thresholds(ctx context.Context, siteID int64) status.Thresholds
 }
 
 // evalContext gathers what the server knows beyond the report itself.
-func (s *Server) evalContext(ctx context.Context, siteID int64) status.Context {
-	th := s.thresholds(ctx, siteID)
+func (s *Server) evalContext(ctx context.Context, h store.HostSummary, rep *report.Report) status.Context {
+	th := s.thresholds(ctx, h.SiteID)
 	c := status.Context{Thresholds: &th}
 	if b, err := s.store.GetKV(ctx, kvReleases); err == nil {
 		_ = json.Unmarshal(b, &c.Releases)
@@ -66,6 +66,10 @@ func (s *Server) evalContext(ctx context.Context, siteID int64) status.Context {
 			}
 		}
 	}
+	if b, err := s.store.GetKV(ctx, kvAdvisories); err == nil {
+		_ = json.Unmarshal(b, &c.Advisories)
+	}
+	c.Vulns = s.hostVulns(ctx, h, rep)
 	return c
 }
 
@@ -81,9 +85,10 @@ func (s *Server) evaluate(ctx context.Context, h store.HostSummary) hostRow {
 	} else if !errors.Is(err, store.ErrNotFound) {
 		s.log.Error("load report", "host", h.ID, "err", err)
 	}
-	ec := s.evalContext(ctx, h.SiteID)
+	ec := s.evalContext(ctx, h, row.Report)
 	row.Status = status.EvaluateWith(row.Report, row.Received, s.now(), ec)
 	row.Thresholds = *ec.Thresholds
+	row.Vulns = ec.Vulns
 	if h.Revoked {
 		row.Status.Checks = append(row.Status.Checks, status.Check{Area: status.AreaOnline, Key: "revoked", Level: status.Info, Title: "Host revoked"})
 	}
@@ -208,10 +213,16 @@ func (s *Server) RunBackground(ctx context.Context) {
 		if err := s.RefreshReleases(rctx); err != nil {
 			s.log.Warn("release feed", "err", err)
 		}
+		if err := s.RefreshAdvisories(rctx); err != nil {
+			s.log.Warn("security advisories", "err", err)
+		}
 		if !s.cfg.DisableRegistry {
 			if err := s.RefreshRegistry(rctx); err != nil {
 				s.log.Warn("registry check", "err", err)
 			}
+		}
+		if err := s.RefreshVulns(rctx); err != nil {
+			s.log.Warn("vulnerability scan", "err", err)
 		}
 	}
 	sync := func() {

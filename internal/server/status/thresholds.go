@@ -115,6 +115,22 @@ type Context struct {
 	// RemoteDigests maps an image reference to the digest its tag points
 	// to in the registry.
 	RemoteDigests map[string]string
+	// Advisories per Home Assistant component: "core", "supervisor".
+	Advisories map[string][]Advisory
+	// Vulns are the host's open vulnerability findings (Dependency-Track).
+	Vulns []Vuln
+}
+
+// Vuln is one vulnerability finding in a component that runs on the host.
+type Vuln struct {
+	ID        string  `json:"id"`     // CVE-…, GHSA-…
+	Source    string  `json:"source"` // NVD, GITHUB, OSV …
+	Severity  string  `json:"severity"`
+	CVSS      float64 `json:"cvss"`
+	Component string  `json:"component"`
+	Version   string  `json:"version"`
+	Where     string  `json:"where"` // "host" or the image reference
+	URL       string  `json:"url,omitempty"`
 }
 
 func (c Context) th() Thresholds {

@@ -2,17 +2,22 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stamp/hafleet/internal/agent/collect"
 	"github.com/stamp/hafleet/internal/report"
 	"github.com/stamp/hafleet/internal/server"
+	"github.com/stamp/hafleet/internal/server/dtrack"
 	"github.com/stamp/hafleet/internal/server/store/memstore"
 )
 
@@ -143,5 +148,65 @@ func TestJitter(t *testing.T) {
 		if d := jitter(time.Minute); d < 54*time.Second || d > 66*time.Second {
 			t.Fatalf("jitter out of range: %v", d)
 		}
+	}
+}
+
+func TestHostSBOMDaily(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	var uploads []string
+	dt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		bom, _ := base64.StdEncoding.DecodeString(body["bom"].(string))
+		mu.Lock()
+		uploads = append(uploads, body["projectName"].(string)+" "+string(bom))
+		mu.Unlock()
+	}))
+	defer dt.Close()
+
+	st := memstore.New()
+	srv := httptest.NewServer(server.New(st, server.Config{AdminToken: "x", DTrack: &dtrack.Client{URL: dt.URL, APIKey: "k"}}, nil, nil).Handler())
+	defer srv.Close()
+	site, _ := st.CreateSite(ctx, "s", time.Now())
+	token, _, _ := server.IssueEnrollToken(ctx, st, site.ID, time.Hour, time.Now())
+
+	calls := 0
+	a, _ := New(Config{
+		Kind: report.KindLinux, Server: srv.URL, EnrollToken: token, StateDir: t.TempDir(),
+		Collectors: []collect.Collector{fakeCollector{name: "fake"}},
+		SBOM: func(context.Context) ([]byte, error) {
+			calls++
+			return []byte(`{"bomFormat":"CycloneDX","components":[{"name":"openssl"}]}`), nil
+		},
+	})
+	for i := 0; i < 2; i++ {
+		if _, err := a.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 || len(uploads) != 1 || !strings.HasPrefix(uploads[0], "hafleet/host/") || !strings.Contains(uploads[0], "openssl") {
+		t.Fatalf("calls = %d, uploads = %v", calls, uploads)
+	}
+}
+
+func TestNoSBOMWhenServerDisabled(t *testing.T) {
+	ctx := context.Background()
+	st := memstore.New()
+	srv := httptest.NewServer(server.New(st, server.Config{AdminToken: "x"}, nil, nil).Handler())
+	defer srv.Close()
+	site, _ := st.CreateSite(ctx, "s", time.Now())
+	token, _, _ := server.IssueEnrollToken(ctx, st, site.ID, time.Hour, time.Now())
+	called := false
+	a, _ := New(Config{Kind: report.KindLinux, Server: srv.URL, EnrollToken: token, StateDir: t.TempDir(),
+		Collectors: []collect.Collector{fakeCollector{name: "fake"}},
+		SBOM:       func(context.Context) ([]byte, error) { called = true; return nil, nil }})
+	if _, err := a.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("SBOM generated although the server does not want it")
 	}
 }

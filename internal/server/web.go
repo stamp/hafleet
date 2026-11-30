@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,6 +62,24 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"extra": func(c report.Component, k string) string { return c.Extra[k] },
 	"lvl":   func(n int) status.Level { return status.Level(n) },
 	"ptr":   func(t time.Time) *time.Time { return &t },
+	"vulnurl": func(id string) string {
+		switch {
+		case strings.HasPrefix(id, "CVE-"):
+			return "https://nvd.nist.gov/vuln/detail/" + id
+		case strings.HasPrefix(id, "GHSA-"):
+			return "https://github.com/advisories/" + id
+		}
+		return "https://osv.dev/vulnerability/" + id
+	},
+	"sevclass": func(sev string) string {
+		switch strings.ToUpper(sev) {
+		case "CRITICAL":
+			return "crit"
+		case "HIGH":
+			return "warn"
+		}
+		return "info"
+	},
 	"dict": func(kv ...any) map[string]any {
 		m := map[string]any{}
 		for i := 0; i+1 < len(kv); i += 2 {
@@ -83,6 +102,7 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", s.session(s.overview))
 	mux.HandleFunc("GET /hosts/{id}", s.session(s.hostPage))
 	mux.HandleFunc("GET /alerts", s.session(s.alertsPage))
+	mux.HandleFunc("GET /vulnerabilities", s.session(s.vulnsPage))
 	mux.HandleFunc("POST /alerts/{id}/{action}", s.session(s.sameOrigin(s.alertForm)))
 }
 
@@ -195,6 +215,7 @@ type hostRow struct {
 	Status     status.Host
 	Received   time.Time
 	Thresholds status.Thresholds
+	Vulns      []status.Vuln
 }
 
 func (s *Server) loadHost(r *http.Request, h store.HostSummary) hostRow {
@@ -322,4 +343,59 @@ func (s *Server) alertForm(w http.ResponseWriter, r *http.Request) {
 		back = "/alerts"
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+type vulnRow struct {
+	Vuln  status.Vuln
+	Where []string
+	Hosts []store.HostSummary
+}
+
+func (s *Server) vulnsPage(w http.ResponseWriter, r *http.Request) {
+	hosts, err := s.store.ListHosts(r.Context())
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	all := r.URL.Query().Get("all") != ""
+	rows := map[string]*vulnRow{}
+	for _, h := range hosts {
+		if h.Revoked {
+			continue
+		}
+		row := s.evaluate(r.Context(), h)
+		seen := map[string]bool{}
+		for _, v := range row.Vulns {
+			sev := strings.ToUpper(v.Severity)
+			if !all && sev != "CRITICAL" && sev != "HIGH" {
+				continue
+			}
+			key := v.ID + "|" + v.Component + "|" + v.Version
+			vr, ok := rows[key]
+			if !ok {
+				vr = &vulnRow{Vuln: v}
+				rows[key] = vr
+			}
+			if !slices.Contains(vr.Where, v.Where) {
+				vr.Where = append(vr.Where, v.Where)
+			}
+			if !seen[key] {
+				seen[key] = true
+				vr.Hosts = append(vr.Hosts, h)
+			}
+		}
+	}
+	list := make([]*vulnRow, 0, len(rows))
+	for _, v := range rows {
+		list = append(list, v)
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].Vuln.CVSS != list[j].Vuln.CVSS {
+			return list[i].Vuln.CVSS > list[j].Vuln.CVSS
+		}
+		return list[i].Vuln.ID < list[j].Vuln.ID
+	})
+	s.render(w, "vulns.html", map[string]any{
+		"Rows": list, "All": all, "Enabled": s.cfg.DTrack != nil, "Version": version.Version,
+	})
 }

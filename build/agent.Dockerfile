@@ -10,11 +10,14 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/stamp/hafleet/internal/version.Version=${VERSION} -X github.com/stamp/hafleet/internal/version.Commit=${COMMIT}" \
       -o /out/hafleet-agent ./cmd/hafleet-agent
 
+FROM anchore/syft:latest AS syft
+
 FROM alpine:3.22
-# Syft and restic are added in later milestones (host SBOM, restic backups).
 RUN apk add --no-cache ca-certificates tzdata \
  && mkdir -p /var/lib/hafleet-agent
 COPY --from=build /out/hafleet-agent /usr/local/bin/hafleet-agent
+# syft builds the daily host SBOM.
+COPY --from=syft /syft /usr/local/bin/syft
 ENV HAFLEET_MODE=linux \
     HAFLEET_HOST_ROOT=/host \
     HAFLEET_STATE_DIR=/var/lib/hafleet-agent

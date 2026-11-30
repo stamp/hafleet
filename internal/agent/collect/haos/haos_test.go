@@ -14,7 +14,7 @@ var responses = map[string]string{
 	"/host/info":       `{"hostname":"homeassistant","operating_system":"Home Assistant OS 16.3","kernel":"6.12.20-haos","disk_total":28.5,"disk_free":14.25}`,
 	"/info":            `{"arch":"aarch64","machine":"rpi4-64"}`,
 	"/os/info":         `{"version":"16.3","version_latest":"16.3","update_available":false}`,
-	"/core/info":       `{"version":"2026.11.2","version_latest":"2026.11.3","update_available":true}`,
+	"/core/info":       `{"version":"2026.11.2","version_latest":"2026.11.3","update_available":true,"image":"ghcr.io/home-assistant/raspberrypi4-64-homeassistant"}`,
 	"/supervisor/info": `{"version":"2026.11.1","version_latest":"2026.11.1","update_available":false}`,
 	"/addons":          `{"addons":[{"name":"Mosquitto broker","slug":"core_mosquitto","version":"6.5.1","version_latest":"6.5.2","update_available":true,"state":"started"}]}`,
 	"/backups":         `{"backups":[{"slug":"a","name":"Gammal","date":"2026-11-27T03:00:00+00:00","type":"full","location":null},{"slug":"b","name":"Ny","date":"2026-11-29T03:00:00+00:00","type":"full","locations":[null,"nas"]},{"slug":"c","name":"Partial","date":"2026-11-29T05:00:00+00:00","type":"partial"}]}`,
@@ -59,7 +59,7 @@ func TestCollect(t *testing.T) {
 	for _, c := range r.Components {
 		byName[c.Name] = c
 	}
-	if c := byName["core"]; !c.UpdateAvailable || c.Latest != "2026.11.3" || c.Type != report.ComponentHACore {
+	if c := byName["core"]; !c.UpdateAvailable || c.Latest != "2026.11.3" || c.Type != report.ComponentHACore || c.Image != "ghcr.io/home-assistant/raspberrypi4-64-homeassistant:2026.11.2" {
 		t.Fatalf("core = %+v", c)
 	}
 	if c := byName["core_mosquitto"]; c.Type != report.ComponentHAApp || c.Extra["title"] != "Mosquitto broker" {

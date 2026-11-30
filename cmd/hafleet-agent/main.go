@@ -89,6 +89,9 @@ func run(mode string, once, dump bool) error {
 			containers.Collector{Host: env("DOCKER_HOST", containers.DefaultHost), FS: hfs},
 			backupfiles.Collector{FS: hfs, Dir: env("HAFLEET_BACKUP_STATUS_DIR", backupfiles.DefaultDir)},
 		}
+		if os.Getenv("HAFLEET_HOST_SBOM") != "off" {
+			cfg.SBOM = agent.SyftHostSBOM(env("HAFLEET_SYFT", "syft"), root)
+		}
 		// Home Assistant Container: Core is reached with a long-lived token.
 		if haURL, haToken := os.Getenv("HAFLEET_HA_URL"), os.Getenv("HAFLEET_HA_TOKEN"); haURL != "" && haToken != "" {
 			cfg.Collectors = append(cfg.Collectors, hacore.Collector{URL: hacore.WSURL(haURL), Token: haToken})

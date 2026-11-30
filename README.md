@@ -8,11 +8,11 @@ A small agent on each host pushes a status report over HTTPS to a central
 server. The server never connects to the hosts, so it works across NAT,
 separate Tailscale tailnets and customer networks without any VPN.
 
-> **Status:** milestone M3. Agents report packages, automatic updates,
-> reboots, containers, backups and Home Assistant itself (update entities,
-> backup schedule and locations, repairs); the server turns problems into
-> alerts and notifies by ntfy, e-mail, webhook or MQTT. Vulnerability
-> scanning (M4) follows.
+> **Status:** milestone M4. Agents report packages, automatic updates,
+> reboots, containers, backups and Home Assistant itself; the server checks
+> Home Assistant security advisories, scans host SBOMs and container images
+> for vulnerabilities with Dependency-Track, turns problems into alerts and
+> notifies by ntfy, e-mail, webhook or MQTT.
 
 ## Components
 
@@ -56,6 +56,9 @@ The token is single use and valid for 24 hours (`-ttl` to change).
 | `HAFLEET_DIGEST_TIME` | `07:00` | Local time of the daily summary; `off` disables it |
 | `HAFLEET_TIMEZONE` | `UTC` | Time zone for the digest, e.g. `Europe/Stockholm` |
 | `HAFLEET_REGISTRY_CHECK` | on | `off` stops checking registries for newer images |
+| `HAFLEET_DTRACK_URL` | – | Dependency-Track API server, e.g. `http://dtrack-api:8080` |
+| `HAFLEET_DTRACK_API_KEY` | – | Dependency-Track API key (see Vulnerabilities) |
+| `HAFLEET_GITHUB_TOKEN` | – | Optional token for GitHub advisory lookups |
 
 Notification channels are enabled by setting their variables:
 
@@ -98,6 +101,34 @@ The server also checks, every 6 hours, the Home Assistant release feed
 (to know the latest Core for HA Container hosts and warn when a host is
 more than two monthly releases behind) and the registries of running
 container images (to show when a tag points to a newer image).
+
+## Vulnerabilities
+
+Two sources, both turned into alerts:
+
+- **Home Assistant security advisories.** The server reads the published
+  GitHub Security Advisories of `home-assistant/core` and
+  `home-assistant/supervisor` every 6 hours and raises a critical alert
+  when an installed version is affected (high or critical severity).
+  This needs no configuration; `HAFLEET_GITHUB_TOKEN` raises GitHub's rate
+  limit.
+- **Dependency-Track** (optional). With `HAFLEET_DTRACK_URL` and
+  `HAFLEET_DTRACK_API_KEY` set:
+  - Linux agents build an SBOM of the host with Syft once a day and send
+    it to the server, which uploads it to Dependency-Track.
+  - The server scans every running container image (and the HAOS Core and
+    Supervisor images) with Syft straight from the registry, once per
+    digest however many hosts run it, and uploads those SBOMs too.
+  - Findings are fetched back every 6 hours. Critical findings open a
+    critical alert, high ones a warning. Suppress false positives in
+    Dependency-Track; they disappear from hafleet on the next refresh.
+
+The API key needs the permissions `BOM_UPLOAD`, `PROJECT_CREATION_UPLOAD`,
+`VIEW_PORTFOLIO` and `VIEW_VULNERABILITY`. Projects are named
+`hafleet/host/<host id>` and `hafleet/image/<image>` (version = digest).
+Host SBOMs leave out virtual file systems, container storage, home
+directories, logs and caches; set `HAFLEET_HOST_SBOM=off` on an agent to
+skip them.
 
 ### Thresholds per site
 
@@ -215,6 +246,7 @@ with the configured backup locations, and open repairs. With
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker/Podman API, normally `tcp://socket-proxy:2375` |
 | `HAFLEET_HA_URL` | – | Home Assistant Container base URL, e.g. `http://192.168.1.10:8123` |
 | `HAFLEET_HA_TOKEN` | – | Long-lived access token for that Home Assistant |
+| `HAFLEET_HOST_SBOM` | on | `off` stops the daily host SBOM |
 | `HAFLEET_BACKUP_STATUS_DIR` | `/var/lib/hafleet/backup.d` | Backup status files (host path) |
 | `HAFLEET_LOG_LEVEL` | `info` | Log level |
 
