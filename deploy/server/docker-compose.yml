@@ -10,6 +10,7 @@ services:
       - caddy-data:/data
     environment:
       HAFLEET_AGENT_DOMAIN: ${HAFLEET_AGENT_DOMAIN}
+      HAFLEET_PORTAL_ALLOW: ${HAFLEET_PORTAL_ALLOW:-private_ranges 100.64.0.0/10}
       HAFLEET_DOMAIN: ${HAFLEET_DOMAIN}
       DTRACK_DOMAIN: ${DTRACK_DOMAIN}
 

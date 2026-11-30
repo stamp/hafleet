@@ -30,7 +30,7 @@ and `HAFLEET_AGENT_LISTEN` serves only the agent API (`/api/v1/enroll`,
 `report`, `agent/*`, `sbom`) and `/healthz`. The main port always includes the agent API as well, so if you want everything on the internet you can skip `HAFLEET_AGENT_LISTEN` and run a single listener. Otherwise expose only the agent port to
 the internet and keep the portal internal. The example Caddyfile does
 this: the agent domain proxies to port 8081, while the portal and
-Dependency-Track answer only private networks and Tailscale.
+Dependency-Track answer only private networks and Tailscale by default; change that with `HAFLEET_PORTAL_ALLOW` in `.env` (`0.0.0.0/0 ::/0` opens it to everyone).
 
 ```sh
 cd deploy/server
