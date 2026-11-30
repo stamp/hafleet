@@ -30,6 +30,11 @@ type Host struct {
 	CreatedAt    time.Time `json:"created_at"`
 	LastSeen     time.Time `json:"last_seen"`
 	Revoked      bool      `json:"revoked"`
+	// NextSecret is a rotated secret the agent has not used yet; both are
+	// accepted until it does.
+	NextSecret      []byte    `json:"-"`
+	RotateRequested bool      `json:"rotate_requested"`
+	SecretRotatedAt time.Time `json:"secret_rotated_at"`
 }
 
 // HostSummary is a host joined with its site, for listings.
@@ -79,6 +84,15 @@ type Store interface {
 	GetHost(ctx context.Context, id string) (Host, error)
 	ListHosts(ctx context.Context) ([]HostSummary, error)
 	RevokeHost(ctx context.Context, id string) error
+
+	// SetNextSecret stores a pending secret unless one is already pending,
+	// and returns the pending secret (so a retried rotation gets the same).
+	SetNextSecret(ctx context.Context, id string, secret []byte) ([]byte, error)
+	// PromoteSecret makes the pending secret current and clears the
+	// rotation request.
+	PromoteSecret(ctx context.Context, id string, now time.Time) error
+	// RequestRotation asks the agent to rotate its secret on its next run.
+	RequestRotation(ctx context.Context, id string) error
 
 	// SaveReport stores a report and updates the host's last seen time,
 	// hostname and agent version.

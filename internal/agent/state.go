@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // State is the agent identity, stored on disk after enrollment.
@@ -14,6 +15,8 @@ type State struct {
 	Server string `json:"server"`
 	HostID string `json:"host_id"`
 	Secret string `json:"secret"` // base64url, as issued by the server
+	// RotatedAt is when the secret was issued (enrollment or rotation).
+	RotatedAt time.Time `json:"rotated_at,omitzero"`
 
 	secret []byte
 }

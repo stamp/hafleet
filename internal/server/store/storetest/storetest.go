@@ -18,6 +18,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("Revoke", func(t *testing.T) { testRevoke(t, newStore(t)) })
 	t.Run("Alerts", func(t *testing.T) { testAlerts(t, newStore(t)) })
 	t.Run("SettingsAndKV", func(t *testing.T) { testSettingsKV(t, newStore(t)) })
+	t.Run("SecretRotation", func(t *testing.T) { testRotation(t, newStore(t)) })
 }
 
 var t0 = time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
@@ -238,5 +239,46 @@ func testSettingsKV(t *testing.T, s store.Store) {
 	_ = s.SetKV(ctx, "x", []byte("2"), t0)
 	if v, err := s.GetKV(ctx, "x"); err != nil || string(v) != "2" {
 		t.Fatalf("kv = %q %v", v, err)
+	}
+}
+
+func testRotation(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	enrolledHost(t, s, "r")
+	if err := s.RequestRotation(ctx, "r"); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := s.GetHost(ctx, "r"); !h.RotateRequested || h.NextSecret != nil {
+		t.Fatalf("after request: %+v", h)
+	}
+	next, err := s.SetNextSecret(ctx, "r", []byte("new"))
+	if err != nil || string(next) != "new" {
+		t.Fatalf("set next = %q %v", next, err)
+	}
+	// A retried rotation returns the same pending secret.
+	if again, _ := s.SetNextSecret(ctx, "r", []byte("other")); string(again) != "new" {
+		t.Fatalf("retry returned %q", again)
+	}
+	h, _ := s.GetHost(ctx, "r")
+	if string(h.Secret) != "secret" || string(h.NextSecret) != "new" {
+		t.Fatalf("before promote: %+v", h)
+	}
+	if err := s.PromoteSecret(ctx, "r", t0); err != nil {
+		t.Fatal(err)
+	}
+	h, _ = s.GetHost(ctx, "r")
+	if string(h.Secret) != "new" || h.NextSecret != nil || h.RotateRequested || !h.SecretRotatedAt.Equal(t0) {
+		t.Fatalf("after promote: %+v", h)
+	}
+	if err := s.PromoteSecret(ctx, "r", t0); err != nil {
+		t.Fatalf("promote without pending: %v", err)
+	}
+	for _, err := range []error{s.RequestRotation(ctx, "x"), s.PromoteSecret(ctx, "x", t0)} {
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("missing host: %v", err)
+		}
+	}
+	if _, err := s.SetNextSecret(ctx, "x", nil); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing host: %v", err)
 	}
 }

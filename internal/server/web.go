@@ -104,6 +104,8 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /alerts", s.session(s.alertsPage))
 	mux.HandleFunc("GET /vulnerabilities", s.session(s.vulnsPage))
 	mux.HandleFunc("POST /alerts/{id}/{action}", s.session(s.sameOrigin(s.alertForm)))
+	mux.HandleFunc("POST /hosts/{id}/rotate", s.session(s.sameOrigin(s.hostAction)))
+	mux.HandleFunc("POST /hosts/{id}/revoke", s.session(s.sameOrigin(s.hostAction)))
 }
 
 // --- sessions --------------------------------------------------------------
@@ -398,4 +400,28 @@ func (s *Server) vulnsPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "vulns.html", map[string]any{
 		"Rows": list, "All": all, "Enabled": s.cfg.DTrack != nil, "Version": version.Version,
 	})
+}
+
+// hostAction handles the rotate and revoke buttons on the host page.
+func (s *Server) hostAction(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var err error
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/rotate"):
+		err = s.store.RequestRotation(r.Context(), id)
+	case strings.HasSuffix(r.URL.Path, "/revoke"):
+		err = s.store.RevokeHost(r.Context(), id)
+		if err == nil {
+			go s.syncHostByID(id) //nolint:gosec // G118: closes the host's alerts in the background
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/hosts/"+id, http.StatusSeeOther)
 }

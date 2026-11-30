@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,7 +140,7 @@ func TestEnrollReportFlow(t *testing.T) {
 	if len(hosts) != 1 || hosts[0].Hostname != "ha-familjen" || hosts[0].AgentVersion != "0.1.1" || !hosts[0].LastSeen.Equal(e.now) {
 		t.Fatalf("hosts = %+v", hosts)
 	}
-	if bytes.Contains(body, []byte("secret")) {
+	if bytes.Contains(body, []byte(base64.RawURLEncoding.EncodeToString(secret))) || bytes.Contains(body, []byte(base64.StdEncoding.EncodeToString(secret))) || bytes.Contains(body, []byte(`"secret":`)) {
 		t.Fatal("host listing leaks the secret")
 	}
 
@@ -260,5 +261,132 @@ func TestBackupRotation(t *testing.T) {
 	}
 	if hasRecentBackup(filepath.Join(dir, "missing"), time.Hour, start) {
 		t.Fatal("missing dir counted as recent")
+	}
+}
+
+func TestSecretRotation(t *testing.T) {
+	e := newEnv(t)
+	hostID, oldSecret := e.enroll(report.KindLinux)
+	report := validReport("linux", e.now)
+
+	rotate := func(secret []byte) (int, []byte) {
+		req, _ := http.NewRequest("POST", e.srv.URL+api.PathRotate, bytes.NewReader([]byte("{}")))
+		auth.Sign(req, hostID, secret, []byte("{}"), e.now)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var rr api.RotateResponse
+		json.NewDecoder(resp.Body).Decode(&rr)
+		b, _ := base64.RawURLEncoding.DecodeString(rr.Secret)
+		return resp.StatusCode, b
+	}
+
+	code, newSecret := rotate(oldSecret)
+	if code != http.StatusOK || len(newSecret) != 32 {
+		t.Fatalf("rotate: %d %x", code, newSecret)
+	}
+	// A retry (e.g. the response was lost) returns the same secret.
+	if _, again := rotate(oldSecret); !bytes.Equal(again, newSecret) {
+		t.Fatal("retried rotation returned a different secret")
+	}
+	// Both secrets work until the new one is used.
+	if resp := e.signed("POST", api.PathReport, hostID, oldSecret, report); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("old secret before switch: %d", resp.StatusCode)
+	}
+	if resp := e.signed("POST", api.PathReport, hostID, newSecret, report); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("new secret: %d", resp.StatusCode)
+	}
+	// Now the old one is gone.
+	if resp := e.signed("POST", api.PathReport, hostID, oldSecret, report); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old secret after switch: %d", resp.StatusCode)
+	}
+
+	// Admin-requested rotation shows up in the agent config until done.
+	resp, body := e.admin("POST", "/api/v1/hosts/"+hostID+"/rotate", nil)
+	mustStatus(t, resp, body, http.StatusNoContent)
+	cfg := func(secret []byte) api.AgentConfig {
+		req, _ := http.NewRequest("GET", e.srv.URL+api.PathAgentConfig, nil)
+		auth.Sign(req, hostID, secret, nil, e.now)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var c api.AgentConfig
+		json.NewDecoder(r.Body).Decode(&c)
+		return c
+	}
+	if !cfg(newSecret).RotateSecret {
+		t.Fatal("rotation request not passed to the agent")
+	}
+	_, third := rotate(newSecret)
+	if c := cfg(third); c.RotateSecret {
+		t.Fatal("rotation request not cleared after the new secret was used")
+	}
+	resp, body = e.admin("POST", "/api/v1/hosts/h_missing/rotate", nil)
+	mustStatus(t, resp, body, http.StatusNotFound)
+}
+
+func TestAgentHandlerOnlyServesAgentAPI(t *testing.T) {
+	s := New(memstore.New(), Config{AdminToken: adminToken}, nil, nil)
+	srv := httptest.NewServer(s.AgentHandler())
+	defer srv.Close()
+
+	for path, want := range map[string]int{
+		"/healthz":          http.StatusOK,
+		"/":                 http.StatusNotFound,
+		"/login":            http.StatusNotFound,
+		"/alerts":           http.StatusNotFound,
+		"/static/style.css": http.StatusNotFound,
+		"/api/v1/hosts":     http.StatusNotFound,
+	} {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s: %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+	// Agent endpoints are there: an unknown token is rejected, not 404.
+	resp, err := http.Post(srv.URL+api.PathEnroll, "application/json", strings.NewReader(`{"token":"x","hostname":"h","kind":"linux"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("enroll on agent listener: %d", resp.StatusCode)
+	}
+}
+
+// The main handler serves the agent API too, so running a single listener
+// (everything on the internet) works without HAFLEET_AGENT_LISTEN.
+func TestMainHandlerAlsoServesAgentAPI(t *testing.T) {
+	s := New(memstore.New(), Config{AdminToken: adminToken}, nil, nil)
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+api.PathEnroll, "application/json", strings.NewReader(`{"token":"x","hostname":"h","kind":"linux"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("enroll on main handler: %d, want 401", resp.StatusCode)
+	}
+	for _, p := range []string{"/healthz", "/login"} {
+		resp, err := http.Get(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			t.Errorf("GET %s missing on main handler", p)
+		}
 	}
 }

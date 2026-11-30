@@ -34,6 +34,7 @@ import (
 
 type config struct {
 	listen          string
+	agentListen     string
 	dbPath          string
 	adminToken      string
 	interval        time.Duration
@@ -53,9 +54,11 @@ func env(key, def string) string {
 
 func loadConfig() (config, error) {
 	c := config{
-		listen:     env("HAFLEET_LISTEN", ":8080"),
-		dbPath:     env("HAFLEET_DATABASE_PATH", "/data/hafleet.db"),
-		adminToken: os.Getenv("HAFLEET_ADMIN_TOKEN"),
+		listen: env("HAFLEET_LISTEN", ":8080"),
+		// Optional second listener with only the agent API.
+		agentListen: os.Getenv("HAFLEET_AGENT_LISTEN"),
+		dbPath:      env("HAFLEET_DATABASE_PATH", "/data/hafleet.db"),
+		adminToken:  os.Getenv("HAFLEET_ADMIN_TOKEN"),
 	}
 	var err error
 	if c.interval, err = time.ParseDuration(env("HAFLEET_AGENT_INTERVAL", "15m")); err != nil {
@@ -148,13 +151,22 @@ func serve(cfg config, log *slog.Logger) error {
 	}
 	log.Info("notifications", "channels", channels, "digest", alertCfg.Digest, "timezone", alertCfg.Location.String())
 	go srv.RunBackground(ctx)
-	httpSrv := &http.Server{
-		Addr:              cfg.listen,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
+	newHTTP := func(addr string, h http.Handler) *http.Server {
+		return &http.Server{
+			Addr:              addr,
+			Handler:           h,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       10 * time.Minute, // host SBOM uploads over slow links
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		}
+	}
+	servers := []*http.Server{newHTTP(cfg.listen, srv.Handler())}
+	if cfg.agentListen != "" {
+		if cfg.agentListen == cfg.listen {
+			return errors.New("HAFLEET_AGENT_LISTEN must differ from HAFLEET_LISTEN")
+		}
+		servers = append(servers, newHTTP(cfg.agentListen, srv.AgentHandler()))
 	}
 
 	go server.RunMaintenance(ctx, st, server.MaintenanceConfig{
@@ -163,21 +175,29 @@ func serve(cfg config, log *slog.Logger) error {
 		BackupKeep:      cfg.backupKeep,
 	}, log)
 
-	errc := make(chan error, 1)
-	go func() {
-		log.Info("hafleet-server listening", "addr", cfg.listen, "db", cfg.dbPath, "version", version.Version)
-		errc <- httpSrv.ListenAndServe()
-	}()
+	errc := make(chan error, len(servers))
+	log.Info("hafleet-server listening", "addr", cfg.listen, "agent_addr", cfg.agentListen, "db", cfg.dbPath, "version", version.Version)
+	for _, hs := range servers {
+		go func() { errc <- hs.ListenAndServe() }()
+	}
 
+	var runErr error
 	select {
-	case err := <-errc:
-		return err
+	case runErr = <-errc:
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return httpSrv.Shutdown(shutdownCtx)
+	for _, hs := range servers {
+		if err := hs.Shutdown(shutdownCtx); err != nil && runErr == nil {
+			runErr = err
+		}
+	}
+	if errors.Is(runErr, http.ErrServerClosed) {
+		return nil
+	}
+	return runErr
 }
 
 func openStore(cfg config) (*sqlstore.Store, error) {

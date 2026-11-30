@@ -130,6 +130,47 @@ func (s *Store) RevokeHost(_ context.Context, id string) error {
 	return nil
 }
 
+func (s *Store) SetNextSecret(_ context.Context, id string, secret []byte) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.hosts[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	if h.NextSecret == nil {
+		h.NextSecret = append([]byte(nil), secret...)
+		s.hosts[id] = h
+	}
+	return append([]byte(nil), h.NextSecret...), nil
+}
+
+func (s *Store) PromoteSecret(_ context.Context, id string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.hosts[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if h.NextSecret == nil {
+		return nil
+	}
+	h.Secret, h.NextSecret, h.RotateRequested, h.SecretRotatedAt = h.NextSecret, nil, false, now
+	s.hosts[id] = h
+	return nil
+}
+
+func (s *Store) RequestRotation(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.hosts[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	h.RotateRequested = true
+	s.hosts[id] = h
+	return nil
+}
+
 func (s *Store) SaveReport(_ context.Context, hostID, hostname, agentVersion string, received time.Time, raw []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

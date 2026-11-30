@@ -92,13 +92,7 @@ func New(st store.Store, cfg Config, log *slog.Logger, now func() time.Time) *Se
 // Handler returns the HTTP handler with all routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.healthz)
-
-	// Agent API.
-	mux.HandleFunc("POST "+api.PathEnroll, s.enroll)
-	mux.HandleFunc("POST "+api.PathReport, s.agentAuth(maxReportBytes, s.report))
-	mux.HandleFunc("GET "+api.PathAgentConfig, s.agentAuth(0, s.agentConfig))
-	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxSBOMBytes, s.sbom))
+	s.agentRoutes(mux)
 
 	// Admin API.
 	mux.HandleFunc("GET /api/v1/sites", s.admin(s.listSites))
@@ -107,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/hosts", s.admin(s.listHosts))
 	mux.HandleFunc("GET /api/v1/hosts/{id}/report", s.admin(s.hostReport))
 	mux.HandleFunc("POST /api/v1/hosts/{id}/revoke", s.admin(s.revokeHost))
+	mux.HandleFunc("POST /api/v1/hosts/{id}/rotate", s.admin(s.requestRotation))
 	mux.HandleFunc("GET /api/v1/sites/{id}/settings", s.admin(s.getSiteSettings))
 	mux.HandleFunc("PUT /api/v1/sites/{id}/settings", s.admin(s.putSiteSettings))
 	mux.HandleFunc("GET /api/v1/alerts", s.admin(s.listAlerts))
@@ -116,6 +111,24 @@ func (s *Server) Handler() http.Handler {
 	// Portal.
 	s.webRoutes(mux)
 	return mux
+}
+
+// AgentHandler serves only the agent API and /healthz. Run it on its own
+// listener to expose agents to the internet while the portal and admin API
+// stay on an internal address.
+func (s *Server) AgentHandler() http.Handler {
+	mux := http.NewServeMux()
+	s.agentRoutes(mux)
+	return mux
+}
+
+func (s *Server) agentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("POST "+api.PathEnroll, s.enroll)
+	mux.HandleFunc("POST "+api.PathReport, s.agentAuth(maxReportBytes, s.report))
+	mux.HandleFunc("GET "+api.PathAgentConfig, s.agentAuth(0, s.agentConfig))
+	mux.HandleFunc("POST "+api.PathSBOM, s.agentAuth(maxSBOMBytes, s.sbom))
+	mux.HandleFunc("POST "+api.PathRotate, s.agentAuth(maxSmallBody, s.rotate))
 }
 
 // IssueEnrollToken creates a one-time enrollment token for a site and
@@ -180,9 +193,20 @@ func (s *Server) agentAuth(limit int64, next func(http.ResponseWriter, *http.Req
 			return
 		}
 		if err := auth.Verify(r, host.Secret, body, s.now()); err != nil {
-			s.log.Warn("rejected agent request", "host", id, "err", err, "remote", r.RemoteAddr)
-			writeError(w, http.StatusUnauthorized, err.Error())
-			return
+			// After a rotation the agent switches to the pending secret;
+			// the first request signed with it makes it current.
+			if host.NextSecret == nil || auth.Verify(r, host.NextSecret, body, s.now()) != nil {
+				s.log.Warn("rejected agent request", "host", id, "err", err, "remote", r.RemoteAddr)
+				writeError(w, http.StatusUnauthorized, err.Error())
+				return
+			}
+			if err := s.store.PromoteSecret(r.Context(), id, s.now()); err != nil {
+				s.log.Error("promote rotated secret", "host", id, "err", err)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
+			s.log.Info("agent secret rotated", "host", id)
+			host.Secret, host.NextSecret, host.RotateRequested = host.NextSecret, nil, false
 		}
 		if host.Revoked {
 			writeError(w, http.StatusForbidden, "host revoked")
@@ -280,8 +304,43 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request, host store.Host,
 	go s.syncHostByID(host.ID) //nolint:gosec // G118: intentional background work
 }
 
-func (s *Server) agentConfig(w http.ResponseWriter, _ *http.Request, _ store.Host, _ []byte) {
-	writeJSON(w, http.StatusOK, api.AgentConfig{IntervalSeconds: int(s.cfg.Interval.Seconds()), SBOMEnabled: s.cfg.DTrack != nil})
+func (s *Server) agentConfig(w http.ResponseWriter, _ *http.Request, host store.Host, _ []byte) {
+	writeJSON(w, http.StatusOK, api.AgentConfig{
+		IntervalSeconds: int(s.cfg.Interval.Seconds()),
+		SBOMEnabled:     s.cfg.DTrack != nil,
+		RotateSecret:    host.RotateRequested,
+	})
+}
+
+// rotate issues a new secret to an agent. A retried call returns the same
+// pending secret, so a lost response cannot lock the agent out.
+func (s *Server) rotate(w http.ResponseWriter, r *http.Request, host store.Host, _ []byte) {
+	secretStr, err := auth.RandomToken(32)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	secret, _ := base64.RawURLEncoding.DecodeString(secretStr)
+	next, err := s.store.SetNextSecret(r.Context(), host.ID, secret)
+	if err != nil {
+		s.log.Error("rotate secret", "host", host.ID, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, api.RotateResponse{Secret: base64.RawURLEncoding.EncodeToString(next)})
+}
+
+func (s *Server) requestRotation(w http.ResponseWriter, r *http.Request) {
+	err := s.store.RequestRotation(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {

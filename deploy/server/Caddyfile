@@ -1,8 +1,21 @@
+# Agents: the only part reachable from the internet. Serves the agent API
+# from the separate listener (HAFLEET_AGENT_LISTEN), nothing else.
+{$HAFLEET_AGENT_DOMAIN} {
+	reverse_proxy hafleet:8081
+}
+
+# Portal and admin API. HAFLEET_PORTAL_ALLOW lists the source ranges that may
+# reach it (default: private networks and Tailscale). Everyone else gets 403.
+# To expose it to the whole internet set HAFLEET_PORTAL_ALLOW="0.0.0.0/0 ::/0".
 {$HAFLEET_DOMAIN} {
+	@external not remote_ip {$HAFLEET_PORTAL_ALLOW:private_ranges 100.64.0.0/10}
+	respond @external 403
 	reverse_proxy hafleet:8080
 }
 
 {$DTRACK_DOMAIN} {
+	@external not remote_ip {$HAFLEET_PORTAL_ALLOW:private_ranges 100.64.0.0/10}
+	respond @external 403
 	reverse_proxy /api/* dtrack-api:8080
 	reverse_proxy dtrack-ui:8080
 }

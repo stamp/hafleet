@@ -174,3 +174,32 @@ func TestPortalEmpty(t *testing.T) {
 		t.Fatal("empty state missing")
 	}
 }
+
+func TestPortalHostActions(t *testing.T) {
+	srv, st, now := portalEnv(t)
+	hostID := seed(t, st, now)
+	c := client(t)
+	resp, _ := c.PostForm(srv.URL+"/login", url.Values{"token": {adminToken}})
+	resp.Body.Close()
+
+	resp, err := c.PostForm(srv.URL+"/hosts/"+hostID+"/rotate", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if h, _ := st.GetHost(context.Background(), hostID); !h.RotateRequested {
+		t.Fatal("rotation not requested")
+	}
+	_, page := get(t, c, srv.URL+"/hosts/"+hostID)
+	if !strings.Contains(page, "rotation requested") || !strings.Contains(page, "Revoke ha-familjen") {
+		t.Fatal("host page lacks agent section")
+	}
+	resp, _ = c.PostForm(srv.URL+"/hosts/"+hostID+"/revoke", nil)
+	resp.Body.Close()
+	if h, _ := st.GetHost(context.Background(), hostID); !h.Revoked {
+		t.Fatal("not revoked")
+	}
+	if resp, _ := c.PostForm(srv.URL+"/hosts/h_missing/rotate", nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing host: %d", resp.StatusCode)
+	}
+}

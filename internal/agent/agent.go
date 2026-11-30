@@ -131,6 +131,11 @@ func (a *Agent) RunOnce(ctx context.Context) (time.Duration, error) {
 	if cfgErr != nil {
 		a.log.Warn("fetch config", "err", cfgErr)
 	}
+	if cfgErr == nil && (serverCfg.RotateSecret || a.rotationDue()) {
+		if err := a.rotate(ctx); err != nil {
+			a.log.Error("rotate secret", "err", err) // the old secret keeps working
+		}
+	}
 	if interval <= 0 {
 		interval = defaultInterval
 		if cfgErr == nil && serverCfg.IntervalSeconds > 0 {
@@ -150,6 +155,36 @@ func (a *Agent) RunOnce(ctx context.Context) (time.Duration, error) {
 		}
 	}
 	return interval, nil
+}
+
+// RotateEvery is how often the agent rotates its secret on its own.
+const RotateEvery = 30 * 24 * time.Hour
+
+func (a *Agent) rotationDue() bool {
+	if a.state.RotatedAt.IsZero() {
+		// State from before rotation existed: start the clock now.
+		a.state.RotatedAt = time.Now().UTC()
+		if err := a.state.Save(a.cfg.StateDir); err != nil {
+			a.log.Warn("save state", "err", err)
+		}
+		return false
+	}
+	return time.Since(a.state.RotatedAt) >= RotateEvery
+}
+
+// rotate gets a new secret and saves it before using it. If saving fails
+// the old secret is kept; the server still accepts it.
+func (a *Agent) rotate(ctx context.Context) error {
+	next, err := a.client.Rotate(ctx, a.state)
+	if err != nil {
+		return err
+	}
+	if err := next.Save(a.cfg.StateDir); err != nil {
+		return fmt.Errorf("save rotated secret: %w", err)
+	}
+	a.state = next
+	a.log.Info("secret rotated")
+	return nil
 }
 
 // SBOMEvery is how often the host SBOM is regenerated.

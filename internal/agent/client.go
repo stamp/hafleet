@@ -91,7 +91,7 @@ func (c *Client) Enroll(ctx context.Context, token, hostname, kind, version stri
 	if err := json.NewDecoder(resp.Body).Decode(&er); err != nil {
 		return nil, fmt.Errorf("decode enroll response: %w", err)
 	}
-	st := &State{Server: c.BaseURL, HostID: er.HostID, Secret: er.Secret}
+	st := &State{Server: c.BaseURL, HostID: er.HostID, Secret: er.Secret, RotatedAt: c.Now().UTC()}
 	if err := st.decode(); err != nil {
 		return nil, err
 	}
@@ -139,4 +139,26 @@ func (c *Client) SBOM(ctx context.Context, st *State, gz []byte) error {
 	}
 	defer resp.Body.Close()
 	return checkStatus(resp, http.StatusAccepted)
+}
+
+// Rotate asks for a new secret and returns the updated state. The caller
+// must save it before using it.
+func (c *Client) Rotate(ctx context.Context, st *State) (*State, error) {
+	resp, err := c.do(ctx, http.MethodPost, api.PathRotate, []byte("{}"), st)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if err := checkStatus(resp, http.StatusOK); err != nil {
+		return nil, err
+	}
+	var rr api.RotateResponse
+	if err := json.NewDecoder(resp.Body).Decode(&rr); err != nil {
+		return nil, err
+	}
+	next := &State{Server: st.Server, HostID: st.HostID, Secret: rr.Secret, RotatedAt: c.Now().UTC()}
+	if err := next.decode(); err != nil {
+		return nil, err
+	}
+	return next, nil
 }
