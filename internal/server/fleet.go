@@ -71,6 +71,7 @@ func (s *Server) evaluate(ctx context.Context, h store.HostSummary) hostRow {
 		s.log.Error("load report", "host", h.ID, "err", err)
 	}
 	ec := s.evalContext(ctx, h, row.Report)
+	status.AdjustOS(row.Report, ec.Releases)
 	row.Status = status.EvaluateWith(row.Report, row.Received, s.now(), ec)
 	row.Thresholds = *ec.Thresholds
 	row.Vulns = ec.Vulns
@@ -143,6 +144,22 @@ func (s *Server) RefreshReleases(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	forks, ferr := releases.FetchForks(ctx, s.cfg.HTTP, s.cfg.GitHubAPI)
+	if ferr != nil {
+		s.log.Warn("unofficial HAOS releases", "err", ferr)
+	}
+	if len(forks) < len(status.OSForkRepos()) {
+		// Keep what the last successful lookup found.
+		var old status.Releases
+		if b, err := s.store.GetKV(ctx, kvReleases); err == nil && json.Unmarshal(b, &old) == nil {
+			for repo, v := range old.ForkOS {
+				if _, ok := forks[repo]; !ok {
+					forks[repo] = v
+				}
+			}
+		}
+	}
+	r.ForkOS = forks
 	b, _ := json.Marshal(r)
 	return s.store.SetKV(ctx, kvReleases, b, s.now())
 }

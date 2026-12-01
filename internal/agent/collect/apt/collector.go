@@ -22,6 +22,15 @@ import (
 // Collector implements collect.Collector.
 type Collector struct {
 	FS hostfs.FS
+	// Now returns the current time; nil means time.Now (tests).
+	Now func() time.Time
+}
+
+func (c Collector) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 func (Collector) Name() string { return "apt" }
@@ -227,6 +236,14 @@ func (c Collector) collectPolicy(r *report.Report, installed map[string]installe
 		if err == nil && run != nil {
 			t := run.Start
 			p.LastRun, p.LastResult, p.LastUpgraded = &t, run.Result, run.Upgraded
+		}
+	}
+	if t, ok := c.readTimer("apt-daily-upgrade.timer"); ok {
+		p.Schedule, p.RandomDelaySeconds, p.LastTriggered = t.Calendars, int(t.RandomDelay.Seconds()), t.LastTrigger
+		// Calendar times are in the host's time zone.
+		if n, ok := nextRun(t.Calendars, c.now().In(c.hostLocation())); ok {
+			n = n.UTC()
+			p.NextRun = &n
 		}
 	}
 	r.UpdatePolicy = p

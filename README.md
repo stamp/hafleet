@@ -131,13 +131,26 @@ hosts every 5 minutes (so silent agents are noticed) and after each report.
 - **Acknowledge** an alert in the portal to silence it until it escalates.
   **Snooze** silences it for a day or a week; a critical alert notifies
   again when the snooze ends.
-- Pending security updates only alert after 7 days, since
-  unattended-upgrades normally installs them within a day.
+- Pending security updates on a host with working unattended-upgrades
+  are shown as *waiting*, not as a warning, until a run has had the
+  chance to install them: the warning comes when a run that started after
+  they appeared did not install them, or when a day passes without a run.
+  The host page shows the timer's schedule and next run. Once a warning,
+  they still only notify after 7 days (`security_notify_after`). Agents
+  older than 1.1 do not report when updates appeared and warn right away.
 
 The server also checks, every 6 hours, the Home Assistant release feed
 (to know the latest Core for HA Container hosts and warn when a host is
 more than two monthly releases behind) and the registries of running
 container images (to show when a tag points to a newer image).
+
+Home Assistant OS on a board that is not in the official feed is an
+unofficial build that updates outside Home Assistant, so the official
+latest version does not apply. For
+[haos-rockpi](https://github.com/citruz/haos-rockpi) (Rock Pi and Rock
+boards) the server compares with that project's latest GitHub release;
+other unofficial builds are not compared. Needs agent 1.1 or later, which
+reports the board.
 
 ## Vulnerabilities
 
@@ -264,7 +277,7 @@ actions:
 | --- | --- |
 | Pending updates and security updates | `/var/lib/dpkg/status` and the apt lists in `/var/lib/apt/lists` (plain, gz or lz4); backports and other NotAutomatic archives are ignored, held and phased packages are counted separately |
 | Package list age | `apt` list and periodic stamp times |
-| Automatic updates | effective config from `/etc/apt/apt.conf.d/*` and `apt.conf`: unattended-upgrades on/off, automatic reboot and its time, allowed origins; apt timers; last run in `unattended-upgrades.log` |
+| Automatic updates | effective config from `/etc/apt/apt.conf.d/*` and `apt.conf`: unattended-upgrades on/off, automatic reboot and its time, allowed origins; apt timers and the schedule of `apt-daily-upgrade.timer` (with drop-ins and its last trigger); last run in `unattended-upgrades.log` |
 | Reboot required | `/var/run/reboot-required` and `.pkgs` |
 | Containers | Docker or Podman API through the socket proxy: image, digest, version label, restart policy, whether it starts again after a reboot (Podman: Quadlet/systemd units and `podman-restart.service`) |
 | Backups | status files, see below |

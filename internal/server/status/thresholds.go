@@ -129,6 +129,12 @@ type Releases struct {
 	Core       string `json:"core"`
 	Supervisor string `json:"supervisor"`
 	OS         string `json:"os"`
+	// OSBoards maps each official Home Assistant OS board to its latest
+	// version. A board missing here is an unofficial build.
+	OSBoards map[string]string `json:"os_boards,omitempty"`
+	// ForkOS maps the GitHub repository of an unofficial Home Assistant
+	// OS build (see OSForkRepo) to its latest release.
+	ForkOS map[string]string `json:"fork_os,omitempty"`
 }
 
 // Context is server-side knowledge used when evaluating a report.

@@ -61,6 +61,9 @@ type Config struct {
 	Alerts alerts.Config
 	// ReleaseURL overrides the Home Assistant release feed (tests).
 	ReleaseURL string
+	// GitHubAPI overrides where releases of unofficial Home Assistant OS
+	// builds are looked up (tests).
+	GitHubAPI string
 	// HTTP is used for the release feed and registry lookups.
 	HTTP *http.Client
 	// DisableRegistry turns off registry digest lookups.

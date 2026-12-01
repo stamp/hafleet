@@ -175,6 +175,41 @@ func EvaluateWith(r *report.Report, lastSeen, now time.Time, ctx Context) Host {
 	return h
 }
 
+// securityWaiting reports whether pending security updates are still
+// waiting for unattended-upgrades to install them, with a note saying
+// when it runs next. They stop waiting once a run started after they
+// appeared and had an hour to finish, or when a run should have happened
+// but none did.
+func securityWaiting(c report.Component, p *report.UpdatePolicy, now time.Time) (string, bool) {
+	if p == nil || !p.Installed || !p.UnattendedUpgrades || !p.TimersEnabled || p.LastResult == "error" {
+		return "", false
+	}
+	since, err := time.Parse(time.RFC3339, c.Extra["security_since"])
+	if err != nil {
+		return "", false // agents before 1.1 do not say when they appeared
+	}
+	for _, run := range []*time.Time{p.LastRun, p.LastTriggered} {
+		if run != nil && run.After(since) && now.Sub(*run) > time.Hour {
+			return "", false
+		}
+	}
+	delay := time.Duration(p.RandomDelaySeconds) * time.Second
+	// The apt timers run daily; give up waiting when a day has passed
+	// without a run (timer not firing, host asleep at the scheduled time).
+	if now.After(since.Add(24*time.Hour + delay + time.Hour)) {
+		return "", false
+	}
+	note := "Waiting for unattended-upgrades"
+	if p.NextRun != nil {
+		note += " (next run " + p.NextRun.UTC().Format("Mon 2 Jan 15:04")
+		if delay > 0 {
+			note += " + up to " + Age(delay)
+		}
+		note += ")"
+	}
+	return note + ":", true
+}
+
 func evalUpdates(h *Host, r *report.Report, now time.Time, th Thresholds, ctx Context) {
 	var pending, security, haUpdates int
 	var imageUpdates []string
@@ -192,8 +227,11 @@ func evalUpdates(h *Host, r *report.Report, now time.Time, th Thresholds, ctx Co
 					"apt lists were last updated "+Age(now.Sub(lu))+" ago, so the update counts may be wrong.")
 			}
 			if len(c.Details) > 0 {
-				h.add(AreaUpdates, "security-updates", Warn, strconv.Itoa(c.PendingSecurity)+" security updates pending",
-					shortList(c.Details, 10))
+				level, detail := Warn, shortList(c.Details, 10)
+				if note, waiting := securityWaiting(c, r.UpdatePolicy, now); waiting {
+					level, detail = Info, note+" "+detail
+				}
+				h.add(AreaUpdates, "security-updates", level, strconv.Itoa(c.PendingSecurity)+" security updates pending", detail)
 			}
 		case report.ComponentHACore, report.ComponentHASupervisor, report.ComponentOS, report.ComponentHAApp, report.ComponentHAUpdateEntity:
 			if c.Type == report.ComponentHACore && c.Latest == "" && ctx.Releases.Core != "" && c.Installed != "" {

@@ -68,7 +68,7 @@
       {{end}}
       {{with .Packages}}
       <div class="li"><div><strong>OS packages</strong><br><span class="sub">{{if .PendingSecurity}}{{join .Details ", "}}{{else}}apt{{end}}</span></div>
-        <div class="r">{{if .PendingSecurity}}<span class="chip crit">{{.PendingSecurity}} security</span>{{end}}{{if .Pending}}<span class="chip none">{{.Pending}} pending</span>{{else}}<span class="t-ok">up to date</span>{{end}}</div></div>
+        <div class="r">{{if .PendingSecurity}}{{if $.SecurityWaiting}}<span class="chip info" title="unattended-upgrades installs them at its next run">{{.PendingSecurity}} security · waiting</span>{{else}}<span class="chip crit">{{.PendingSecurity}} security</span>{{end}}{{end}}{{if .Pending}}<span class="chip none">{{.Pending}} pending</span>{{else}}<span class="t-ok">up to date</span>{{end}}</div></div>
       {{end}}
     </div>
     {{with .Current}}
@@ -81,14 +81,22 @@
   <div class="stack">
     <section class="card" id="backup">
       <div class="card-head"><h2>Backups</h2><span class="sub">{{plural (len .Dests) "place" "places"}}</span></div>
+      {{with .BackupSum}}{{if or .What .Last}}
+      <div class="bsum">
+        {{with .What}}<span>{{.}}</span>{{end}}
+        {{with .Next}}<span>{{.}}</span>{{end}}
+        {{with .Last}}<span>{{.}}</span>{{end}}
+        {{with .Latest}}<span>Latest <strong>{{.}}</strong></span>{{end}}
+      </div>
+      {{end}}{{end}}
       {{range .Dests}}
       <div class="dest">
         <div class="row between">
-          <div><strong>{{.Name}}</strong>{{if .Offsite}}<span class="where offsite">offsite</span>{{else}}<span class="where">local</span>{{end}}{{with .What}}<br><span class="sub">{{.}}</span>{{end}}</div>
-          {{if .Size}}<div class="sub">{{.Size}}{{with .Count}}<br>{{.}}{{end}}</div>{{end}}
+          <div><strong>{{.Name}}</strong>{{if .Offsite}}<span class="where offsite">offsite</span>{{else}}<span class="where">local</span>{{end}}{{with .What}} <span class="sub">· {{.}}</span>{{end}}</div>
+          {{if .Size}}<div class="sub">{{with .Count}}{{.}} · {{end}}{{.Size}}</div>{{end}}
         </div>
-        <svg class="weeks" viewBox="0 0 100 20" preserveAspectRatio="none" role="img" aria-label="Backups per week, last 10 weeks">{{range .Weeks}}<rect class="{{.Class}}" x="{{printf "%.1f" .X}}" y="1" width="9" height="18"><title>{{.Title}}</title></rect>{{end}}</svg>
-        <div class="row between sub small"><span>{{.Last}}</span><span>{{.Next}}</span></div>
+        <div class="weeks" role="img" aria-label="Backups per week, last 10 weeks">{{range .Weeks}}<div class="wk {{.Class}}" title="{{.Title}}"><span class="sz">{{or .Size (ternary (eq .Class "miss") "–" "")}}</span><span class="wn">{{.Label}}</span></div>{{end}}</div>
+        {{with .Last}}<div class="sub small">{{.}}</div>{{end}}
       </div>
       {{else}}<p class="muted">No backups reported.</p>{{end}}
     </section>
@@ -154,6 +162,8 @@
   <dl class="kv">
     <dt>unattended-upgrades</dt><dd>{{if .Installed}}installed{{else}}not installed{{end}}, {{if .UnattendedUpgrades}}enabled{{else}}disabled{{end}}</dd>
     <dt>apt timers</dt><dd>{{if .TimersEnabled}}enabled{{else}}disabled{{end}}</dd>
+    {{with .Schedule}}<dt>Schedule</dt><dd class="mono">{{join . ", "}}</dd>{{end}}
+    {{with .NextRun}}<dt>Next run</dt><dd>{{ts .}}{{if $r.UpdatePolicy.RandomDelaySeconds}} + up to {{secs $r.UpdatePolicy.RandomDelaySeconds}}{{end}}</dd>{{end}}
     <dt>Automatic reboot</dt><dd>{{if .AutoReboot}}on at {{.AutoRebootTime}}{{if .AutoRebootWithUsers}} (even with users logged in){{end}}{{else}}off{{end}}</dd>
     <dt>Last run</dt><dd>{{ts .LastRun}} {{with .LastResult}}({{.}}){{end}}{{if .LastUpgraded}}, {{.LastUpgraded}} upgraded{{end}}</dd>
     {{with .Origins}}<dt>Origins</dt><dd>{{join . ", "}}</dd>{{end}}

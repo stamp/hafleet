@@ -87,6 +87,7 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	},
 	"join":   strings.Join,
 	"plural": plural,
+	"secs":   func(n int) string { return status.Age(time.Duration(n) * time.Second) },
 	"add":    func(a, b int) int { return a + b },
 	"ternary": func(c bool, a, b string) string {
 		if c {

@@ -47,6 +47,8 @@ type Agent struct {
 	client *Client
 	state  *State
 	log    *slog.Logger
+	// securitySeen is when each pending security update was first seen.
+	securitySeen map[string]time.Time
 }
 
 // New validates cfg and returns an Agent.
@@ -92,6 +94,7 @@ func (a *Agent) Collect(ctx context.Context) *report.Report {
 			r.Errors = append(r.Errors, report.CollectorError{Collector: c.Name(), Message: err.Error()})
 		}
 	}
+	a.markSecuritySince(r, time.Now())
 	return r
 }
 

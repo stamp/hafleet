@@ -91,6 +91,16 @@ type UpdatePolicy struct {
 	LastRun             *time.Time `json:"last_run,omitempty"`
 	LastResult          string     `json:"last_result,omitempty"`
 	LastUpgraded        int        `json:"last_upgraded,omitempty"`
+	// Schedule is OnCalendar= of apt-daily-upgrade.timer, which starts
+	// unattended-upgrades (agent 1.1+).
+	Schedule []string `json:"schedule,omitempty"`
+	// RandomDelaySeconds is the timer's RandomizedDelaySec=: each run
+	// starts up to this long after the scheduled time.
+	RandomDelaySeconds int `json:"random_delay_s,omitempty"`
+	// NextRun is the next scheduled start, before the random delay.
+	NextRun *time.Time `json:"next_run,omitempty"`
+	// LastTriggered is when the timer last started the upgrade service.
+	LastTriggered *time.Time `json:"last_triggered,omitempty"`
 }
 
 // RebootRequired mirrors /var/run/reboot-required.
