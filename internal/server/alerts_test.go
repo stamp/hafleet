@@ -265,6 +265,7 @@ func TestRefreshJobs(t *testing.T) {
 	f.s.cfg.HTTP = reg.Client()
 	f.s.cfg.Registries = []string{regURL}
 	f.s.cfg.ReleaseURL = reg.URL + "/stable.json"
+	f.s.cfg.GitHubAPI = reg.URL
 	rep := lowDisk(50)
 	rep.Components = []report.Component{
 		{Type: report.ComponentContainer, Name: "z2m", Image: regURL + "/koenkk/zigbee2mqtt:2", Digest: "sha256:old", Extra: map[string]string{"state": "running", "starts_on_boot": "true"}},

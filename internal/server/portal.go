@@ -576,6 +576,9 @@ func (s *Server) versionsPage(w http.ResponseWriter, r *http.Request) {
 			switch c.Type {
 			case report.ComponentOSPackageSet:
 				switch {
+				case c.PendingSecurity > 0 && securityWaiting(rows[i]):
+					cell.Class, cell.Behind = "diff", true
+					cell.Text = fmt.Sprintf("%d · %d security, waiting", c.Pending, c.PendingSecurity)
 				case c.PendingSecurity > 0:
 					cell.Class, cell.Behind = "bad", true
 					cell.Text = fmt.Sprintf("%d · %d security", c.Pending, c.PendingSecurity)
@@ -984,15 +987,28 @@ type currentView struct {
 }
 
 type weekView struct {
-	X     float64
 	Class string
+	Label string // ISO week, e.g. "v48"
+	Size  string // size of the week's latest backup, short form
 	Title string
 }
 
+// backupMark is one recorded backup.
+type backupMark struct {
+	At   time.Time
+	Size uint64
+}
+
 type destView struct {
-	Name, What, Size, Count, Last, Next string
-	Offsite                             bool
-	Weeks                               []weekView
+	Name, What, Size, Count, Last string
+	Offsite                       bool
+	Weeks                         []weekView
+}
+
+// backupSummary is what all destinations share: the schedule, the next
+// run and the size of the latest backup. It is shown once.
+type backupSummary struct {
+	What, Next, Last, Latest string
 }
 
 type diskView struct {
@@ -1009,6 +1025,9 @@ type diskView struct {
 func componentKind(c report.Component) string {
 	switch c.Type {
 	case report.ComponentOS:
+		if src := c.Extra["release_source"]; src != "" {
+			return "Operating system · " + src
+		}
 		return "Operating system"
 	case report.ComponentHACore, report.ComponentHASupervisor:
 		return "Core"
@@ -1038,7 +1057,7 @@ func componentKind(c report.Component) string {
 // Sunday, this week last). A week before the first recorded event is
 // unknown; a week without a backup is missed only where automatic backups
 // are expected.
-func weeks(times []time.Time, firstEvent, now time.Time, expected bool) []weekView {
+func weeks(marks []backupMark, firstEvent, now time.Time, expected bool) []weekView {
 	const n = 10
 	wd := (int(now.Weekday()) + 6) % 7 // Monday = 0
 	thisMonday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -wd)
@@ -1047,16 +1066,24 @@ func weeks(times []time.Time, firstEvent, now time.Time, expected bool) []weekVi
 		from := thisMonday.AddDate(0, 0, -7*(n-1-i))
 		to := from.AddDate(0, 0, 7)
 		count := 0
-		for _, t := range times {
-			if !t.Before(from) && t.Before(to) {
+		var latest backupMark
+		for _, m := range marks {
+			if !m.At.Before(from) && m.At.Before(to) {
 				count++
+				if !m.At.Before(latest.At) {
+					latest = m
+				}
 			}
 		}
 		_, week := from.ISOWeek()
-		wv := weekView{X: float64(i) * 10}
+		wv := weekView{Label: "v" + strconv.Itoa(week)}
 		switch {
 		case count > 0:
 			wv.Class, wv.Title = "ok", fmt.Sprintf("Week %d: %s", week, plural(count, "backup", "backups"))
+			if latest.Size > 0 {
+				wv.Size = fmtShortBytes(latest.Size)
+				wv.Title += ", latest " + fmtBytes(latest.Size)
+			}
 		case firstEvent.IsZero() || to.Before(firstEvent) || !expected || to.After(now):
 			wv.Class, wv.Title = "none", fmt.Sprintf("Week %d: no backup recorded", week)
 		default:
@@ -1065,6 +1092,33 @@ func weeks(times []time.Time, firstEvent, now time.Time, expected bool) []weekVi
 		out[i] = wv
 	}
 	return out
+}
+
+// securityWaiting reports whether pending security updates are waiting
+// for unattended-upgrades rather than stuck.
+func securityWaiting(row hostRow) bool {
+	for _, c := range row.Status.Checks {
+		if c.Key == "security-updates" {
+			return c.Level < status.Warn
+		}
+	}
+	return false
+}
+
+// fmtShortBytes formats a size to fit in a week square: "850M", "2.1G",
+// "14G".
+func fmtShortBytes(b uint64) string {
+	switch {
+	case b >= 10*1e9:
+		return strconv.FormatFloat(float64(b)/1e9, 'f', 0, 64) + "G"
+	case b >= 1e9:
+		return strconv.FormatFloat(float64(b)/1e9, 'f', 1, 64) + "G"
+	case b >= 1e6:
+		return strconv.FormatFloat(float64(b)/1e6, 'f', 0, 64) + "M"
+	case b > 0:
+		return "<1M"
+	}
+	return ""
 }
 
 func (s *Server) hostPage(w http.ResponseWriter, r *http.Request) {
@@ -1119,15 +1173,21 @@ func (s *Server) hostPage(w http.ResponseWriter, r *http.Request) {
 	if all, err := s.store.ListEvents(ctx, h.ID, time.Time{}); err == nil && len(all) > 0 {
 		firstEvent = all[0].At
 	}
-	backupTimes := map[string][]time.Time{}
+	backupMarks := map[string][]backupMark{}
 	for _, e := range events {
 		if e.Kind == store.EventBackup {
-			backupTimes[e.Key] = append(backupTimes[e.Key], e.At)
+			var d struct {
+				Size uint64 `json:"size"`
+			}
+			_ = json.Unmarshal([]byte(e.Detail), &d)
+			backupMarks[e.Key] = append(backupMarks[e.Key], backupMark{At: e.At, Size: d.Size})
 		}
 	}
 
-	// Backups: one block per place they are kept.
+	// Backups: what the destinations share once, then one block per place
+	// they are kept.
 	var dests []destView
+	var backupSum backupSummary
 	var backupTotal uint64
 	if rep != nil {
 		var auto *report.Backup
@@ -1137,27 +1197,46 @@ func (s *Server) hostPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(rep.BackupLocations) > 0 {
+			if auto != nil && auto.Schedule != nil && auto.Schedule.Recurrence != "never" {
+				backupSum.What = "Automatic · " + scheduleText(auto.Schedule)
+				if auto.NextAttempt != nil {
+					backupSum.Next = "Next " + auto.NextAttempt.UTC().Format("Mon 2 Jan 15:04")
+				}
+			}
+			// The newest backup is usually copied to every automatic
+			// destination; show its time and size once and only call out a
+			// destination that differs.
+			var newest *time.Time
+			var newestBytes uint64
+			for _, l := range rep.BackupLocations {
+				if l.Latest != nil && (newest == nil || l.Latest.After(*newest)) {
+					newest, newestBytes = l.Latest, l.LatestBytes
+				}
+			}
+			if newest != nil {
+				backupSum.Last = "Last " + newest.UTC().Format("Mon 2 Jan 15:04") + " · " + since(now, *newest)
+				if newestBytes > 0 {
+					backupSum.Latest = fmtBytes(newestBytes)
+				}
+			}
 			for _, l := range rep.BackupLocations {
 				d := destView{Name: l.Name, Offsite: l.Offsite, Size: fmtBytes(l.TotalBytes), Count: plural(l.Count, "backup", "backups")}
 				backupTotal += l.TotalBytes
-				if l.LatestBytes > 0 {
-					d.Count += " · latest " + fmtBytes(l.LatestBytes)
-				}
-				if l.Latest != nil {
-					d.Last = "Last: " + l.Latest.UTC().Format("Mon 2 Jan 15:04") + " · " + since(now, *l.Latest)
-				}
 				switch {
-				case l.Automatic && auto != nil && auto.Schedule != nil && auto.Schedule.Recurrence != "never":
-					d.What = "Automatic · " + scheduleText(auto.Schedule)
-					if auto.NextAttempt != nil {
-						d.Next = "Next: " + auto.NextAttempt.UTC().Format("Mon 2 Jan 15:04")
+				case l.Latest == nil:
+					d.Last = "No backup yet"
+				case newest != nil && !l.Latest.Equal(*newest):
+					d.Last = "Last " + l.Latest.UTC().Format("Mon 2 Jan 15:04") + " · " + since(now, *l.Latest)
+					if l.LatestBytes > 0 && l.LatestBytes != newestBytes {
+						d.Last += " · " + fmtBytes(l.LatestBytes)
 					}
-				case l.Automatic:
-					d.What = "Automatic"
-				default:
-					d.What, d.Next = "Manual only", "No schedule"
 				}
-				d.Weeks = weeks(backupTimes["location:"+l.ID], firstEvent, now, l.Automatic)
+				if !l.Automatic {
+					d.What = "Manual only"
+				} else if backupSum.What == "" {
+					d.What = "Automatic"
+				}
+				d.Weeks = weeks(backupMarks["location:"+l.ID], firstEvent, now, l.Automatic)
 				dests = append(dests, d)
 			}
 		} else {
@@ -1172,14 +1251,17 @@ func (s *Server) hostPage(w http.ResponseWriter, r *http.Request) {
 					d.Count = "latest backup"
 				}
 				if b.LastSuccess != nil {
-					d.Last = "Last: " + b.LastSuccess.UTC().Format("Mon 2 Jan 15:04") + " · " + since(now, *b.LastSuccess)
+					d.Last = "Last " + b.LastSuccess.UTC().Format("Mon 2 Jan 15:04") + " · " + since(now, *b.LastSuccess)
 				} else {
 					d.Last = "No backup yet"
 				}
 				if b.Schedule != nil {
 					d.What = strings.TrimPrefix(d.What+" · "+scheduleText(b.Schedule), " · ")
 				}
-				d.Weeks = weeks(backupTimes["backup:"+b.Type+":"+name], firstEvent, now, true)
+				if b.NextAttempt != nil {
+					d.Last = strings.TrimPrefix(d.Last+" · next "+b.NextAttempt.UTC().Format("Mon 2 Jan 15:04"), " · ")
+				}
+				d.Weeks = weeks(backupMarks["backup:"+b.Type+":"+name], firstEvent, now, true)
 				dests = append(dests, d)
 			}
 		}
@@ -1317,8 +1399,8 @@ func (s *Server) hostPage(w http.ResponseWriter, r *http.Request) {
 	s.page(w, r, "host.html", h.DisplayName(), "fleet", map[string]any{
 		"Row": row, "Host": h, "Name": h.DisplayName(), "Sub": hostSub(store.HostSummary{Host: h}, rep), "Level": row.Status.Worst("").String(),
 		"Tiles": tiles, "Problems": row.Status.Problems(), "Silenced": row.Status.SilencedProblems(), "Alerts": byKey,
-		"Updates": updates, "Current": current, "Packages": pkgs, "Containers": containers,
-		"Dests": dests, "Disk": disk, "Lanes": []laneView{reports, upd, bk, al},
+		"Updates": updates, "Current": current, "Packages": pkgs, "SecurityWaiting": securityWaiting(row), "Containers": containers,
+		"Dests": dests, "BackupSum": backupSum, "Disk": disk, "Lanes": []laneView{reports, upd, bk, al},
 		"TagOpts": tagOpts, "Vulns": vulnCount, "VulnsEnabled": s.cfg.DTrack != nil, "Now": now,
 		"Issues": issuesOf(rep), "Interval": s.cfg.Interval,
 	})

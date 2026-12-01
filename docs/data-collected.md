@@ -13,7 +13,7 @@ installation:
 | Area | Examples |
 | --- | --- |
 | Machine | Hostname, operating system and version, kernel, uptime, free disk space |
-| Updates | How many system packages have updates, the names of packages with security updates, whether automatic updates and automatic restarts are on, whether a restart is needed |
+| Updates | How many system packages have updates, the names of packages with security updates, whether automatic updates and automatic restarts are on and when they run, whether a restart is needed |
 | Home Assistant | Versions of Home Assistant, the Supervisor, the operating system and apps; update entities (for example ESPHome firmware) and whether updates are available; open repair notices |
 | Containers | Name, image, version and whether each container starts again after a restart |
 | Backups | When the last backup succeeded, whether the last attempt failed, where backups are stored (for example "local" or "Google Drive"), and how many and how large they are |

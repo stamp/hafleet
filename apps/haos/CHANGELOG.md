@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Reports the board, so unofficial builds such as haos-rockpi are compared with their own releases
+- Backups per week as boxes with the size of each week's latest backup; shared schedule and size shown once
+- Linux: reports the unattended-upgrades schedule and next run; security updates wait for it before warning
+
 ## 1.0.0
 
 - Portal v2: tags, version and alert matrices, onboarding links, logo ([#18](https://github.com/stamp/hafleet/pull/18))

@@ -70,6 +70,7 @@ type versionInfo struct {
 	VersionLatest   string `json:"version_latest"`
 	UpdateAvailable bool   `json:"update_available"`
 	Image           string `json:"image"` // Core and Supervisor container images
+	Board           string `json:"board"` // OS only, e.g. "rpi4-64" or "rockpi-4b"
 }
 
 type hostInfo struct {
@@ -151,6 +152,10 @@ func (c Collector) Collect(ctx context.Context, r *report.Report) error {
 		if try(c.get(ctx, v.path, &vi)) {
 			comp := report.Component{
 				Type: v.typ, Name: v.name, Installed: vi.Version, Latest: vi.VersionLatest, UpdateAvailable: vi.UpdateAvailable,
+			}
+			if vi.Board != "" {
+				// Unofficial builds have their own boards and releases.
+				comp.Extra = map[string]string{"board": vi.Board}
 			}
 			if vi.Image != "" && vi.Version != "" && v.typ != report.ComponentOS {
 				comp.Image = vi.Image + ":" + vi.Version // scanned for vulnerabilities on the server
