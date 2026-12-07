@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
 
 FROM anchore/syft:v1.57.2 AS syft
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata \
  && mkdir -p /var/lib/hafleet-agent
 COPY --from=build /out/hafleet-agent /usr/local/bin/hafleet-agent

@@ -11,7 +11,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/stamp/hafleet/internal/version.Version=${VERSION} -X github.com/stamp/hafleet/internal/version.Commit=${COMMIT}" \
       -o /out/hafleet-agent ./cmd/hafleet-agent
 
-FROM alpine:3.24
+FROM alpine:3.25
 ARG VERSION=dev BUILD_ARCH
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=build /out/hafleet-agent /usr/local/bin/hafleet-agent
