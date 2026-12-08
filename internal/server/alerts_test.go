@@ -60,6 +60,10 @@ func (f *fleetEnv) host(rep report.Report, seen time.Time) store.HostSummary {
 	ctx := context.Background()
 	_ = f.st.CreateEnrollToken(ctx, []byte("t"), "Familjen", []string{"Familjen"}, f.now.Add(time.Hour), f.now)
 	h, _ := f.st.Enroll(ctx, []byte("t"), store.Host{ID: "h_1", Hostname: "ha-familjen", Kind: "linux", Secret: []byte("s")}, f.now)
+	// These tests look at one sync at a time; alerts open at once.
+	if tags, _ := f.st.ListTags(ctx); len(tags) > 0 {
+		_ = f.st.SetTagSettings(ctx, tags[0].ID, []byte(`{"alert_delay":"0s"}`), f.now)
+	}
 	raw, _ := json.Marshal(rep)
 	_ = f.st.SaveReport(ctx, h.ID, "ha-familjen", "0.3.0", seen, raw)
 	hosts, _ := f.st.ListHosts(ctx)

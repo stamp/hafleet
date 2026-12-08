@@ -72,10 +72,15 @@ type Thresholds struct {
 	// SecurityNotifyAfter delays notifications about pending security
 	// updates, which unattended-upgrades usually installs within a day.
 	SecurityNotifyAfter Duration `json:"security_notify_after"`
+	// AlertDelay is how long a problem must last before it becomes an
+	// alert. Shorter blips (disk filling during a backup, Home Assistant
+	// restarting, a backup retried) never show up as alerts.
+	AlertDelay Duration `json:"alert_delay"`
 }
 
 // Defaults are used when no tag sets anything.
 var Defaults = Thresholds{
+	AlertDelay:          Duration(time.Hour),
 	OfflineWarn:         Duration(45 * time.Minute),
 	OfflineCrit:         Duration(2 * time.Hour),
 	HABackupMaxAge:      Duration(26 * time.Hour),
