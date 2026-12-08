@@ -125,6 +125,12 @@ Every check at warning or critical level opens an alert, and the alert
 closes by itself when the problem is gone. The server re-evaluates all
 hosts every 5 minutes (so silent agents are noticed) and after each report.
 
+- A problem becomes an alert only when it has lasted an hour
+  (`alert_delay`). Shorter blips, such as free disk dipping while a backup
+  is written or Home Assistant restarting, never show up in alerts or
+  history; the host page still shows them while they last. Offline has
+  its own thresholds and is not delayed. The alert is dated from when the
+  problem was first seen.
 - **Critical** alerts notify immediately on all channels, and again when
   they are resolved.
 - **Warnings** are collected in a daily summary.
@@ -199,7 +205,8 @@ defaults. Available fields: `offline_warn`, `offline_crit`,
 `disk_warn_gb` (8), `disk_crit_gb` (2), `disk_gauge_gb` (16, where the
 disk gauge on the host page starts filling), `disk_warn_pct` and
 `disk_crit_pct` (only for agents older than 0.5, which report a
-percentage), `ha_behind_releases`, `security_notify_after`. Durations
+percentage), `ha_behind_releases`, `security_notify_after`, `alert_delay`
+(1h; `0s` alerts at once). Durations
 accept `m`, `h` and `d`; disk sizes are in GB (10⁹ bytes).
 
 Home Assistant backups follow the automatic backup schedule set in Home
