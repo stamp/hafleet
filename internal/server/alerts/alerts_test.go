@@ -71,7 +71,9 @@ func newEnv(t *testing.T) *env {
 
 func (en *env) sync(checks ...status.Check) {
 	en.t.Helper()
-	if err := en.e.Sync(context.Background(), en.host, checks, status.Defaults); err != nil {
+	th := status.Defaults
+	th.AlertDelay = 0 // these tests look at one sync at a time
+	if err := en.e.Sync(context.Background(), en.host, checks, th); err != nil {
 		en.t.Fatal(err)
 	}
 }
@@ -274,5 +276,62 @@ func TestGraceDelaysCritical(t *testing.T) {
 	en.sync(sec)
 	if ev := en.rec.take(); len(ev) != 1 {
 		t.Fatalf("after grace: %+v", ev)
+	}
+}
+
+func TestAlertDelay(t *testing.T) {
+	en := newEnv(t)
+	ctx := context.Background()
+	sync := func(checks ...status.Check) {
+		t.Helper()
+		if err := en.e.Sync(ctx, en.host, checks, status.Defaults); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := en.now
+
+	// A blip shorter than the delay leaves nothing behind.
+	sync(diskCrit)
+	if got := en.open(); len(got) != 0 {
+		t.Fatalf("alert opened at once: %+v", got)
+	}
+	if p := en.e.Pending("h_1"); !p["disk"].Equal(start) {
+		t.Fatalf("pending = %v", p)
+	}
+	en.now = en.now.Add(15 * time.Minute)
+	sync()
+	en.now = en.now.Add(time.Hour)
+	sync()
+	all, _ := en.st.ListAlerts(ctx, store.AlertFilter{ClosedSince: start.Add(-time.Hour)})
+	if len(all) != 0 || len(en.e.Pending("h_1")) != 0 || len(en.rec.take()) != 0 {
+		t.Fatalf("blip left alerts %+v, pending %v", all, en.e.Pending("h_1"))
+	}
+
+	// A problem that lasts opens an alert dated from when it was first
+	// seen, and notifies then.
+	first := en.now
+	sync(diskCrit)
+	en.now = en.now.Add(30 * time.Minute)
+	sync(diskCrit)
+	if len(en.open()) != 0 {
+		t.Fatal("opened before the delay")
+	}
+	en.now = first.Add(time.Hour)
+	sync(diskCrit)
+	open := en.open()
+	if len(open) != 1 || !open[0].OpenedAt.Equal(first) {
+		t.Fatalf("open = %+v", open)
+	}
+	if ev := en.rec.take(); len(ev) != 1 {
+		t.Fatalf("events = %+v", ev)
+	}
+	if len(en.e.Pending("h_1")) != 0 {
+		t.Fatal("still pending after opening")
+	}
+
+	// Offline has its own thresholds and opens at once.
+	sync(diskCrit, offlineCrit)
+	if len(en.open()) != 2 {
+		t.Fatalf("offline did not open at once: %+v", en.open())
 	}
 }

@@ -278,8 +278,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logins.Reset(ip)
 	exp := s.now().Add(sessionTTL)
+	// MaxAge counts from when the browser receives the cookie, so a
+	// browser whose clock differs from the server's keeps it for the
+	// session's lifetime; the signed value still expires at exp.
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is on unless explicitly disabled for plain-HTTP testing
-		Name: sessionCookie, Value: s.signSession(exp, s.sessionGen(r.Context())), Path: "/", Expires: exp,
+		Name: sessionCookie, Value: s.signSession(exp, s.sessionGen(r.Context())), Path: "/", Expires: exp, MaxAge: int(sessionTTL / time.Second),
 		HttpOnly: true, Secure: !s.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/?login", http.StatusSeeOther)

@@ -6,6 +6,8 @@
 //   - Critical alerts notify at once; warnings go into the daily digest.
 //   - Acknowledging silences an alert until it escalates; snoozing silences
 //     it until a time, after which it notifies again if still critical.
+//   - A problem must last for the alert delay before it becomes an alert;
+//     one that clears sooner leaves no trace.
 //   - Some checks have a grace period before they notify at all (pending
 //     security updates are usually installed by unattended-upgrades).
 package alerts
@@ -17,6 +19,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/stamp/hafleet/internal/server/notify"
@@ -41,6 +44,12 @@ type Engine struct {
 	cfg Config
 	log *slog.Logger
 	now func() time.Time
+
+	mu sync.Mutex
+	// pending is when each problem that is not an alert yet was first
+	// seen, per host and check key. It lives in memory: after a restart a
+	// problem waits for the delay again.
+	pending map[string]map[string]time.Time
 }
 
 // New returns an Engine. n may be nil (no notifications).
@@ -54,7 +63,51 @@ func New(st store.Store, n notify.Notifier, cfg Config, log *slog.Logger, now fu
 	if cfg.Location == nil {
 		cfg.Location = time.Local
 	}
-	return &Engine{st: st, n: n, cfg: cfg, log: log, now: now}
+	return &Engine{st: st, n: n, cfg: cfg, log: log, now: now, pending: map[string]map[string]time.Time{}}
+}
+
+// AlertDelay is how long a check must stay at warn or crit before it
+// becomes an alert. Offline already has its own thresholds.
+func AlertDelay(key string, th status.Thresholds) time.Duration {
+	if key == "offline" {
+		return 0
+	}
+	return th.AlertDelay.D()
+}
+
+// firstSeen records when a problem was first seen and forgets problems
+// that are no longer active or became alerts. It returns the first-seen
+// time for each key in waiting.
+func (e *Engine) firstSeen(hostID string, waiting map[string]bool, now time.Time) map[string]time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	old := e.pending[hostID]
+	cur := make(map[string]time.Time, len(waiting))
+	for key := range waiting {
+		t, ok := old[key]
+		if !ok {
+			t = now
+		}
+		cur[key] = t
+	}
+	if len(cur) == 0 {
+		delete(e.pending, hostID)
+	} else {
+		e.pending[hostID] = cur
+	}
+	return cur
+}
+
+// Pending lists the problems on a host that are waiting for the alert
+// delay, with when they were first seen.
+func (e *Engine) Pending(hostID string) map[string]time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make(map[string]time.Time, len(e.pending[hostID]))
+	for k, v := range e.pending[hostID] {
+		out[k] = v
+	}
+	return out
 }
 
 func (e *Engine) hostURL(hostID string) string {
@@ -115,14 +168,34 @@ func (e *Engine) Sync(ctx context.Context, host store.HostSummary, checks []stat
 		}
 	}
 
+	// New problems wait for the alert delay first.
+	waiting := map[string]bool{}
+	for key := range active {
+		if _, exists := byKey[key]; !exists {
+			waiting[key] = true
+		}
+	}
+	seen := e.firstSeen(host.ID, waiting, now)
+	stillWaiting := map[string]bool{}
+	for key := range waiting {
+		if now.Sub(seen[key]) < AlertDelay(key, th) {
+			stillWaiting[key] = true
+		}
+	}
+	// Problems that became alerts are no longer pending.
+	e.firstSeen(host.ID, stillWaiting, now)
+
 	var errs []error
 	var current []store.Alert
 	for key, c := range active {
+		if stillWaiting[key] {
+			continue
+		}
 		a, exists := byKey[key]
 		switch {
 		case !exists:
 			a = store.Alert{HostID: host.ID, Key: key, Area: string(c.Area), Level: int(c.Level),
-				Title: c.Title, Detail: c.Detail, OpenedAt: now, UpdatedAt: now}
+				Title: c.Title, Detail: c.Detail, OpenedAt: seen[key], UpdatedAt: now}
 		case a.Level != int(c.Level) || a.Title != c.Title || a.Detail != c.Detail:
 			if int(c.Level) > a.Level {
 				a.AckedAt = nil // an escalation needs attention again
