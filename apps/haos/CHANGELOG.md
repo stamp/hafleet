@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Delay alerts until a problem has lasted an hour ([#24](https://github.com/stamp/hafleet/pull/24))
+- Cover new GitHub workflows with Tracebit Community Edition Canaries ([#20](https://github.com/stamp/hafleet/pull/20))
+
 ## 1.1.0
 
 - Reports the board, so unofficial builds such as haos-rockpi are compared with their own releases
