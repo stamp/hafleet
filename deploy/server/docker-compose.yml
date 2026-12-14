@@ -52,7 +52,7 @@ services:
   # 4.14.x: 5.x needs PostgreSQL and does not upgrade in place. Log in once
   # right after the first start and change the default admin/admin password.
   dtrack-api:
-    image: dependencytrack/apiserver:4.14.7
+    image: dependencytrack/apiserver:4.14.8
     restart: unless-stopped
     deploy:
       resources:
@@ -60,7 +60,7 @@ services:
     volumes: [dtrack-data:/data]
 
   dtrack-ui:
-    image: dependencytrack/frontend:4.14.7
+    image: dependencytrack/frontend:4.14.8
     restart: unless-stopped
     environment:
       API_BASE_URL: https://${DTRACK_DOMAIN}
