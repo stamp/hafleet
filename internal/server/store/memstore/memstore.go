@@ -43,13 +43,21 @@ type Store struct {
 	alerts   []store.Alert
 	events   []store.Event
 	kv       map[string][]byte
+	users    map[int64]store.User
+	passkeys []store.Passkey
+	links    map[string]memLink
+}
+
+type memLink struct {
+	userID  int64
+	expires time.Time
 }
 
 var _ store.Store = (*Store)(nil)
 
 func New() *Store {
 	return &Store{tags: map[int64]store.Tag{}, hostTags: map[string]map[int64]bool{}, hosts: map[string]store.Host{},
-		settings: map[int64][]byte{}, kv: map[string][]byte{}}
+		settings: map[int64][]byte{}, kv: map[string][]byte{}, users: map[int64]store.User{}, links: map[string]memLink{}}
 }
 
 func (s *Store) ListTags(context.Context) ([]store.Tag, error) {
@@ -504,3 +512,166 @@ func (s *Store) Backup(context.Context, string) error {
 }
 
 func (s *Store) Close() error { return nil }
+
+// --- users ------------------------------------------------------------------
+
+func (s *Store) userLocked(u store.User) store.User {
+	u.Passkeys = 0
+	for _, p := range s.passkeys {
+		if p.UserID == u.ID {
+			u.Passkeys++
+		}
+	}
+	return u
+}
+
+func (s *Store) ListUsers(context.Context) ([]store.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]store.User, 0, len(s.users))
+	for _, u := range s.users {
+		out = append(out, s.userLocked(u))
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out, nil
+}
+
+func (s *Store) GetUser(_ context.Context, id int64) (store.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[id]
+	if !ok {
+		return store.User{}, store.ErrNotFound
+	}
+	return s.userLocked(u), nil
+}
+
+func (s *Store) GetUserByHandle(_ context.Context, handle []byte) (store.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if bytes.Equal(u.Handle, handle) {
+			return s.userLocked(u), nil
+		}
+	}
+	return store.User{}, store.ErrNotFound
+}
+
+func (s *Store) CreateUser(_ context.Context, name string, handle []byte, now time.Time) (store.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if strings.EqualFold(u.Name, name) || bytes.Equal(u.Handle, handle) {
+			return store.User{}, store.ErrConflict
+		}
+	}
+	s.nextID++
+	u := store.User{ID: s.nextID, Name: name, Handle: append([]byte(nil), handle...), CreatedAt: now}
+	s.users[u.ID] = u
+	return u, nil
+}
+
+func (s *Store) DeleteUser(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.users[id]; !ok {
+		return store.ErrNotFound
+	}
+	delete(s.users, id)
+	keep := s.passkeys[:0]
+	for _, p := range s.passkeys {
+		if p.UserID != id {
+			keep = append(keep, p)
+		}
+	}
+	s.passkeys = keep
+	for h, l := range s.links {
+		if l.userID == id {
+			delete(s.links, h)
+		}
+	}
+	return nil
+}
+
+func (s *Store) ListPasskeys(_ context.Context, userID int64) ([]store.Passkey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.Passkey
+	for _, p := range s.passkeys {
+		if p.UserID == userID {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) AddPasskey(_ context.Context, p store.Passkey) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.users[p.UserID]; !ok {
+		return store.ErrNotFound
+	}
+	for _, q := range s.passkeys {
+		if q.ID == p.ID {
+			return store.ErrConflict
+		}
+	}
+	p.Data = append([]byte(nil), p.Data...)
+	s.passkeys = append(s.passkeys, p)
+	return nil
+}
+
+func (s *Store) UpdatePasskey(_ context.Context, id string, data []byte, used time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.passkeys {
+		if s.passkeys[i].ID == id {
+			s.passkeys[i].Data = append([]byte(nil), data...)
+			s.passkeys[i].LastUsed = &used
+		}
+	}
+	return nil
+}
+
+func (s *Store) DeletePasskey(_ context.Context, userID int64, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, p := range s.passkeys {
+		if p.ID == id && p.UserID == userID {
+			s.passkeys = append(s.passkeys[:i], s.passkeys[i+1:]...)
+			return nil
+		}
+	}
+	return store.ErrNotFound
+}
+
+func (s *Store) CreateLoginLink(_ context.Context, hash []byte, userID, _ int64, expires, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.users[userID]; !ok {
+		return store.ErrNotFound
+	}
+	s.links[string(hash)] = memLink{userID: userID, expires: expires}
+	return nil
+}
+
+func (s *Store) PeekLoginLink(_ context.Context, hash []byte, now time.Time) (store.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.links[string(hash)]
+	if !ok || !now.Before(l.expires) {
+		return store.User{}, store.ErrNotFound
+	}
+	return s.userLocked(s.users[l.userID]), nil
+}
+
+func (s *Store) UseLoginLink(ctx context.Context, hash []byte, now time.Time) (store.User, error) {
+	s.mu.Lock()
+	l, ok := s.links[string(hash)]
+	delete(s.links, string(hash))
+	s.mu.Unlock()
+	if !ok || !now.Before(l.expires) {
+		return store.User{}, store.ErrNotFound
+	}
+	return s.GetUser(ctx, l.userID)
+}

@@ -19,7 +19,11 @@ services:
     restart: unless-stopped
     environment:
       HAFLEET_ADMIN_TOKEN: ${HAFLEET_ADMIN_TOKEN}
+      # Links in notifications and login links; passkeys belong to it.
       HAFLEET_PUBLIC_URL: https://${HAFLEET_DOMAIN}
+      # Once everyone logs in with passkeys, the admin token can stop
+      # working in the portal (it still works for the API):
+      # HAFLEET_TOKEN_LOGIN: "off"
       # Used in onboarding links handed to agents.
       HAFLEET_AGENT_URL: https://${HAFLEET_AGENT_DOMAIN}
       # Only Caddy reaches this container, so X-Forwarded-For from the

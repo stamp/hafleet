@@ -101,6 +101,25 @@ type Alert struct {
 	NotifiedAt    *time.Time `json:"notified_at,omitempty"`
 }
 
+// User is a person who logs in to the portal, with passkeys or a login
+// link.
+type User struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Handle    []byte    `json:"-"` // WebAuthn user handle, random
+	CreatedAt time.Time `json:"created_at"`
+	Passkeys  int       `json:"passkeys"` // filled in by ListUsers and GetUser
+}
+
+// Passkey is a WebAuthn credential of a user.
+type Passkey struct {
+	ID        string     `json:"id"` // credential ID, base64url
+	UserID    int64      `json:"user_id"`
+	Data      []byte     `json:"-"` // the credential as JSON
+	CreatedAt time.Time  `json:"created_at"`
+	LastUsed  *time.Time `json:"last_used,omitempty"`
+}
+
 // AlertFilter selects alerts. Zero values match everything.
 type AlertFilter struct {
 	HostID      string
@@ -175,6 +194,31 @@ type Store interface {
 	// ListAlerts returns open alerts, plus closed ones if ClosedSince is
 	// set, newest first.
 	ListAlerts(ctx context.Context, f AlertFilter) ([]Alert, error)
+
+	ListUsers(ctx context.Context) ([]User, error)
+	GetUser(ctx context.Context, id int64) (User, error)
+	GetUserByHandle(ctx context.Context, handle []byte) (User, error)
+	// CreateUser returns ErrConflict if the name (any case) is taken.
+	CreateUser(ctx context.Context, name string, handle []byte, now time.Time) (User, error)
+	// DeleteUser removes the user with their passkeys and login links.
+	DeleteUser(ctx context.Context, id int64) error
+
+	ListPasskeys(ctx context.Context, userID int64) ([]Passkey, error)
+	AddPasskey(ctx context.Context, p Passkey) error
+	// UpdatePasskey stores the credential after a login (sign count).
+	UpdatePasskey(ctx context.Context, id string, data []byte, used time.Time) error
+	// DeletePasskey removes one of the user's passkeys; ErrNotFound if
+	// the user has no such passkey.
+	DeletePasskey(ctx context.Context, userID int64, id string) error
+
+	// CreateLoginLink stores the hash of a single-use login link.
+	CreateLoginLink(ctx context.Context, hash []byte, userID, createdBy int64, expires, now time.Time) error
+	// PeekLoginLink returns the user a valid link logs in, without
+	// using it; ErrNotFound if unknown, used or expired.
+	PeekLoginLink(ctx context.Context, hash []byte, now time.Time) (User, error)
+	// UseLoginLink consumes a link and returns its user; ErrNotFound if
+	// unknown, used or expired.
+	UseLoginLink(ctx context.Context, hash []byte, now time.Time) (User, error)
 
 	// GetKV and SetKV keep small pieces of server state (release feed,
 	// registry cache, last digest).

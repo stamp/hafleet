@@ -2,11 +2,8 @@ package server
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
-	"encoding/base64"
 	"errors"
 	"html/template"
 	"io/fs"
@@ -14,7 +11,6 @@ import (
 	"net/url"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -113,6 +109,16 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("POST /logout-all", s.session(s.sameOrigin(s.logoutAll)))
+	mux.HandleFunc("POST /login/passkey/begin", s.passkeyLoginBegin)
+	mux.HandleFunc("POST /login/passkey/finish", s.passkeyLoginFinish)
+	mux.HandleFunc("GET "+PathLoginLink+"{token}", s.loginLinkPage)
+	mux.HandleFunc("POST "+PathLoginLink+"{token}", s.sameOrigin(s.loginLinkUse))
+	mux.HandleFunc("GET /account", s.session(s.accountPage))
+	mux.HandleFunc("POST /account/passkeys/begin", s.session(s.passkeyRegisterBegin))
+	mux.HandleFunc("POST /account/passkeys/finish", s.session(s.passkeyRegisterFinish))
+	mux.HandleFunc("POST /account/passkeys/{id}/delete", s.session(s.sameOrigin(s.passkeyDeleteForm)))
+	mux.HandleFunc("POST /settings/users", s.session(s.sameOrigin(s.userCreateForm)))
+	mux.HandleFunc("POST /settings/users/{id}/{action}", s.session(s.sameOrigin(s.userForm)))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/static/favicon.ico", http.StatusMovedPermanently)
 	})
@@ -136,41 +142,10 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 
 // --- sessions --------------------------------------------------------------
 
-func (s *Server) sessionGen(ctx context.Context) string {
-	b, err := s.store.GetKV(ctx, kvSessionGen)
-	if err != nil {
-		return "0"
-	}
-	return string(b)
-}
-
-func (s *Server) signSession(exp time.Time, gen string) string {
-	key := sha256.Sum256([]byte("hafleet-session:" + gen + ":" + s.cfg.AdminToken))
-	e := strconv.FormatInt(exp.Unix(), 10)
-	m := hmac.New(sha256.New, key[:])
-	m.Write([]byte("session:" + e))
-	return e + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
-}
-
-func (s *Server) validSession(r *http.Request) bool {
-	c, err := r.Cookie(sessionCookie)
-	if err != nil || s.cfg.AdminToken == "" {
-		return false
-	}
-	e, _, ok := strings.Cut(c.Value, ".")
-	if !ok {
-		return false
-	}
-	exp, err := strconv.ParseInt(e, 10, 64)
-	if err != nil || s.now().Unix() > exp {
-		return false
-	}
-	return hmac.Equal([]byte(c.Value), []byte(s.signSession(time.Unix(exp, 0), s.sessionGen(r.Context()))))
-}
-
 func (s *Server) session(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.validSession(r) {
+		me, ok := s.sessionFrom(r)
+		if !ok {
 			target := "/login"
 			if r.URL.Query().Has("login") {
 				// The login just set the cookie, but it did not come back:
@@ -180,7 +155,7 @@ func (s *Server) session(next http.HandlerFunc) http.HandlerFunc {
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
-		next(w, r)
+		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, me)))
 	}
 }
 
@@ -204,10 +179,17 @@ func (s *Server) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
+	s.renderStatus(w, http.StatusOK, name, data)
+}
+
+func (s *Server) renderStatus(w http.ResponseWriter, code int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "same-origin")
+	if w.Header().Get("Referrer-Policy") == "" {
+		w.Header().Set("Referrer-Policy", "same-origin")
+	}
+	w.WriteHeader(code)
 	if err := templates.ExecuteTemplate(w, name, data); err != nil {
 		s.log.Error("render", "template", name, "err", err)
 	}
@@ -220,6 +202,9 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request, tmpl, title, nav s
 		data = map[string]any{}
 	}
 	data["Title"], data["Nav"], data["Version"] = title, nav, version.Version
+	if me, ok := userFrom(r.Context()); ok {
+		data["Me"] = me
+	}
 	if _, ok := data["Now"]; !ok {
 		data["Now"] = s.now()
 	}
@@ -253,10 +238,12 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	}
 	e := r.URL.Query().Get("e")
 	s.render(w, "login.html", map[string]any{
-		"Version": version.Version,
-		"Error":   e == "1",
-		"Limited": e == "limit",
-		"Cookie":  e == "cookie",
+		"Version":    version.Version,
+		"Error":      e == "1",
+		"Limited":    e == "limit",
+		"Cookie":     e == "cookie",
+		"Passkeys":   s.PasskeysEnabled(),
+		"TokenLogin": !s.cfg.DisableTokenLogin,
 	})
 }
 
@@ -268,6 +255,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?e=limit", http.StatusSeeOther)
 		return
 	}
+	if s.cfg.DisableTokenLogin {
+		http.Error(w, "logging in with the admin token is turned off; use a passkey or a login link", http.StatusForbidden)
+		return
+	}
 	token := r.PostFormValue("token")
 	if s.cfg.AdminToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.AdminToken)) != 1 {
 		s.logins.Fail(ip)
@@ -277,14 +268,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logins.Reset(ip)
-	exp := s.now().Add(sessionTTL)
-	// MaxAge counts from when the browser receives the cookie, so a
-	// browser whose clock differs from the server's keeps it for the
-	// session's lifetime; the signed value still expires at exp.
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is on unless explicitly disabled for plain-HTTP testing
-		Name: sessionCookie, Value: s.signSession(exp, s.sessionGen(r.Context())), Path: "/", Expires: exp, MaxAge: int(sessionTTL / time.Second),
-		HttpOnly: true, Secure: !s.cfg.InsecureCookies, SameSite: http.SameSiteLaxMode,
-	})
+	s.startSession(w, r, 0)
+	s.log.Info("portal login", "method", "admin token", "remote", ip)
 	http.Redirect(w, r, "/?login", http.StatusSeeOther)
 }
 

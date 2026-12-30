@@ -1,0 +1,9 @@
+{{template "head" .}}
+<h1>{{if .New}}{{.User.Name}} added{{else}}Login link for {{.User.Name}}{{end}}</h1>
+<section class="card stack">
+  <p>Send this link to {{if .Self}}yourself on the other device{{else}}{{.User.Name}}{{end}}. It works once and until {{ts (ptr .Expires)}}. Opening it logs in as {{.User.Name}}, so send it only to {{if .Self}}a device of yours{{else}}them{{end}}.</p>
+  <div class="linkbox"><code id="link">{{.Link}}</code><button class="btn primary" type="button" data-copy="link">Copy</button></div>
+  <p class="sub small">The link is shown only now. After logging in, the portal offers to add a passkey.</p>
+  <div><a class="btn" href="/settings#users">Done</a></div>
+</section>
+{{template "foot" .Version}}

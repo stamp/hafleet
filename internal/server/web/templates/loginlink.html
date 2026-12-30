@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Log in · hafleet</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="login">
+  <div class="brand"><img src="/static/logo.svg" alt="">hafleet</div>
+  <div class="card stack">
+    {{if .Valid}}
+    <h1>Log in as {{.Name}}</h1>
+    <p class="sub">This link works once. {{if .Passkeys}}After logging in you can add a passkey, so you log in with your face, fingerprint or screen lock next time.{{end}}</p>
+    <form method="post"><button class="btn primary" type="submit">Log in as {{.Name}}</button></form>
+    <p class="sub small">Not you? Close this page.</p>
+    {{else}}
+    <h1>The link no longer works</h1>
+    <p class="sub">It has been used or is more than a day old. Ask someone who can log in for a new one.</p>
+    <a class="btn" href="/login">Go to the login page</a>
+    {{end}}
+  </div>
+</main>
+</body>
+</html>
