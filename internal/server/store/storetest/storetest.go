@@ -23,6 +23,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("SecretRotation", func(t *testing.T) { testRotation(t, newStore(t)) })
 	t.Run("TagsAndTokens", func(t *testing.T) { testTagsTokens(t, newStore(t)) })
 	t.Run("Events", func(t *testing.T) { testEvents(t, newStore(t)) })
+	t.Run("UsersAndLogin", func(t *testing.T) { testUsers(t, newStore(t)) })
 }
 
 var t0 = time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
@@ -380,5 +381,79 @@ func testEvents(t *testing.T, st store.Store) {
 	}
 	if n, err := st.PruneEvents(ctx, t0.Add(time.Minute)); err != nil || n != 1 {
 		t.Fatalf("prune = %d %v", n, err)
+	}
+}
+
+func testUsers(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+
+	u, err := st.CreateUser(ctx, "Stamp", []byte("handle-1"), now)
+	if err != nil || u.ID == 0 {
+		t.Fatalf("create: %+v %v", u, err)
+	}
+	if _, err := st.CreateUser(ctx, "stamp", []byte("handle-2"), now); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("same name, other case: %v", err)
+	}
+	anna, _ := st.CreateUser(ctx, "Anna", []byte("handle-3"), now)
+	users, _ := st.ListUsers(ctx)
+	if len(users) != 2 || users[0].Name != "Anna" {
+		t.Fatalf("list = %+v", users)
+	}
+	if got, err := st.GetUserByHandle(ctx, []byte("handle-1")); err != nil || got.ID != u.ID {
+		t.Fatalf("by handle: %+v %v", got, err)
+	}
+
+	// Passkeys.
+	if err := st.AddPasskey(ctx, store.Passkey{ID: "cred-1", UserID: u.ID, Data: []byte(`{"a":1}`), CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddPasskey(ctx, store.Passkey{ID: "cred-1", UserID: u.ID, Data: []byte(`{}`), CreatedAt: now}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("duplicate passkey: %v", err)
+	}
+	if err := st.UpdatePasskey(ctx, "cred-1", []byte(`{"a":2}`), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	keys, _ := st.ListPasskeys(ctx, u.ID)
+	if len(keys) != 1 || string(keys[0].Data) != `{"a":2}` || keys[0].LastUsed == nil || !keys[0].LastUsed.Equal(now.Add(time.Hour)) {
+		t.Fatalf("passkeys = %+v", keys)
+	}
+	if got, _ := st.GetUser(ctx, u.ID); got.Passkeys != 1 {
+		t.Fatalf("passkey count = %d", got.Passkeys)
+	}
+	if err := st.DeletePasskey(ctx, anna.ID, "cred-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleting someone else's passkey: %v", err)
+	}
+
+	// Login links work once and expire.
+	if err := st.CreateLoginLink(ctx, []byte("link-1"), u.ID, 0, now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.PeekLoginLink(ctx, []byte("link-1"), now); err != nil || got.ID != u.ID {
+		t.Fatalf("peek: %+v %v", got, err)
+	}
+	if _, err := st.PeekLoginLink(ctx, []byte("link-1"), now.Add(2*time.Hour)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expired peek: %v", err)
+	}
+	if got, err := st.UseLoginLink(ctx, []byte("link-1"), now); err != nil || got.Name != "Stamp" {
+		t.Fatalf("use: %+v %v", got, err)
+	}
+	if _, err := st.UseLoginLink(ctx, []byte("link-1"), now); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("second use: %v", err)
+	}
+
+	// Deleting a user takes passkeys and links along.
+	_ = st.CreateLoginLink(ctx, []byte("link-2"), u.ID, anna.ID, now.Add(time.Hour), now)
+	if err := st.DeleteUser(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _ := st.ListPasskeys(ctx, u.ID); len(keys) != 0 {
+		t.Fatalf("passkeys left: %+v", keys)
+	}
+	if _, err := st.UseLoginLink(ctx, []byte("link-2"), now); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("link of deleted user: %v", err)
+	}
+	if _, err := st.GetUser(ctx, u.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted user: %v", err)
 	}
 }

@@ -54,6 +54,10 @@ type Config struct {
 	// InsecureCookies drops the Secure flag from the portal session cookie,
 	// for running the portal over plain HTTP (local testing only).
 	InsecureCookies bool
+	// DisableTokenLogin stops the admin token from logging in to the
+	// portal (and ends such sessions); it still works for the API.
+	// Portal users then log in with passkeys or login links.
+	DisableTokenLogin bool
 
 	// Notifier receives alert notifications; nil disables them.
 	Notifier notify.Notifier
@@ -113,6 +117,8 @@ type Server struct {
 	reportSem, sbomSem chan struct{}
 	// logins limits failed portal logins and admin API calls per client.
 	logins *limiter
+	// auth holds the passkey setup and ceremonies in progress.
+	auth authState
 }
 
 // New returns a Server. now may be nil (time.Now).

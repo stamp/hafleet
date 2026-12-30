@@ -24,6 +24,22 @@
   <details class="fold"><summary>Default thresholds</summary><pre class="code">{{.Defaults}}</pre></details>
 </section>
 
+<section class="card" id="users">
+  <div class="card-head"><h2>Users</h2><span class="sub">People who log in to the portal, with a passkey or a login link.</span></div>
+  {{range .Users}}
+  <div class="row between listrow">
+    <span><strong>{{.Name}}</strong>{{if and $.Me (eq .ID $.Me.ID)}} <span class="sub">(you)</span>{{end}}<br><span class="sub small">{{if .Passkeys}}{{plural .Passkeys "passkey" "passkeys"}}{{else}}no passkey yet{{end}} · added {{ts (ptr .CreatedAt)}}</span></span>
+    <span class="row tight">
+      <form method="post" action="/settings/users/{{.ID}}/link"><button class="btn small">Login link</button></form>
+      {{if not (and $.Me (eq .ID $.Me.ID))}}<form method="post" action="/settings/users/{{.ID}}/delete" data-confirm="Delete {{.Name}}? Their passkeys stop working and they are logged out."><button class="btn small ghost">Delete</button></form>{{end}}
+    </span>
+  </div>
+  {{else}}<p class="muted">No users yet{{if .TokenLogin}}: everyone logs in with the admin token. Add yourself to get a login link and a passkey{{end}}.</p>{{end}}
+  <form method="post" action="/settings/users" class="row"><input name="name" placeholder="Name" aria-label="New user's name" maxlength="60" required><button class="btn small">Add user</button></form>
+  {{if not .Passkeys}}<p class="sub small">Passkeys need <code>HAFLEET_PUBLIC_URL</code>, the address the portal is opened on. Until then users log in with login links only.</p>{{end}}
+  {{if .TokenLogin}}<p class="sub small">When everyone has a passkey, set <code>HAFLEET_TOKEN_LOGIN=off</code> to stop the admin token from logging in to the portal. It keeps working for the API.</p>{{end}}
+</section>
+
 <section class="card">
   <div class="card-head"><h2>Unused onboarding links</h2><a class="btn small primary" href="/hosts/new">+ Add host</a></div>
   {{range .Tokens}}
@@ -36,7 +52,7 @@
 
 <section class="card">
   <h2>Sessions</h2>
-  <p class="sub">Ends every portal session, this one included. Changing the admin token does the same.</p>
+  <p class="sub">Ends every portal session, this one included. Changing the admin token does the same. Deleting a user ends that user's sessions.</p>
   <form method="post" action="/logout-all"><button class="btn small ghost">Log out everywhere</button></form>
 </section>
 {{template "foot" .Version}}

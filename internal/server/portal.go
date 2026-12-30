@@ -1595,9 +1595,11 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		list = append(list, tagSettings{tagView: t, Overrides: o})
 	}
 	toks, _ := s.store.ListEnrollTokens(ctx, s.now())
+	users, _ := s.store.ListUsers(ctx)
 	defaults, _ := json.MarshalIndent(status.Defaults, "", "  ")
 	s.page(w, r, "settings.html", "Settings", "settings", map[string]any{
 		"TagList": list, "Tokens": toks, "Defaults": string(defaults), "Error": r.URL.Query().Get("e"),
+		"Users": users, "Passkeys": s.PasskeysEnabled(), "TokenLogin": !s.cfg.DisableTokenLogin,
 	})
 }
 

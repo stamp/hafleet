@@ -29,6 +29,7 @@ import (
 
 	"github.com/stamp/hafleet/internal/api"
 	"github.com/stamp/hafleet/internal/server"
+	"github.com/stamp/hafleet/internal/server/store"
 	"github.com/stamp/hafleet/internal/server/store/sqlstore"
 	"github.com/stamp/hafleet/internal/version"
 )
@@ -48,6 +49,7 @@ type config struct {
 	backupKeep      int
 	logLevel        slog.Level
 	insecureCookies bool
+	tokenLoginOff   bool
 	agentURL        string
 	publicURL       string
 	trustedProxies  []netip.Prefix
@@ -85,6 +87,13 @@ func loadConfig() (config, error) {
 	}
 	c.agentURL = strings.TrimRight(os.Getenv("HAFLEET_AGENT_URL"), "/")
 	c.publicURL = strings.TrimRight(os.Getenv("HAFLEET_PUBLIC_URL"), "/")
+	switch strings.ToLower(os.Getenv("HAFLEET_TOKEN_LOGIN")) {
+	case "", "on", "true", "1":
+	case "off", "false", "0":
+		c.tokenLoginOff = true
+	default:
+		return c, errors.New("HAFLEET_TOKEN_LOGIN must be on or off")
+	}
 	if v := os.Getenv("HAFLEET_INSECURE_COOKIES"); v != "" {
 		if c.insecureCookies, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("HAFLEET_INSECURE_COOKIES: %w", err)
@@ -125,6 +134,8 @@ func run(args []string) error {
 		return serve(cfg, log)
 	case "token":
 		return tokenCmd(cfg, args)
+	case "user":
+		return userCmd(cfg, args)
 	case "version":
 		fmt.Println(version.Version, version.Commit)
 		return nil
@@ -162,7 +173,8 @@ func serve(cfg config, log *slog.Logger) error {
 	}
 	srv := server.New(st, server.Config{
 		AdminToken: cfg.adminToken, Interval: cfg.interval, InsecureCookies: cfg.insecureCookies,
-		TrustedProxies: cfg.trustedProxies, Registries: cfg.registries,
+		DisableTokenLogin: cfg.tokenLoginOff,
+		TrustedProxies:    cfg.trustedProxies, Registries: cfg.registries,
 		AgentURL: cfg.agentURL,
 		Notifier: notifier, Alerts: alertCfg,
 		DisableRegistry: os.Getenv("HAFLEET_REGISTRY_CHECK") == "off",
@@ -233,6 +245,62 @@ type stringList []string
 
 func (l *stringList) String() string     { return strings.Join(*l, ",") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
+
+// userCmd lists portal users or prints a login link for one, creating
+// the user if needed. It is how the first user gets in when the admin
+// token login is turned off.
+func userCmd(cfg config, args []string) error {
+	const usage = "usage: user list | user link NAME"
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	st, err := openStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ctx := context.Background()
+	switch {
+	case args[0] == "list" && len(args) == 1:
+		users, err := st.ListUsers(ctx)
+		if err != nil {
+			return err
+		}
+		for _, u := range users {
+			fmt.Printf("%s\t%d passkeys\tadded %s\n", u.Name, u.Passkeys, u.CreatedAt.Local().Format("2006-01-02"))
+		}
+		return nil
+	case args[0] == "link" && len(args) == 2:
+		if cfg.publicURL == "" {
+			return errors.New("set HAFLEET_PUBLIC_URL, the portal's address, to make login links")
+		}
+		name := strings.TrimSpace(args[1])
+		var user store.User
+		users, err := st.ListUsers(ctx)
+		if err != nil {
+			return err
+		}
+		for _, u := range users {
+			if strings.EqualFold(u.Name, name) {
+				user = u
+			}
+		}
+		if user.ID == 0 {
+			if user, err = server.CreateUser(ctx, st, name, time.Now()); err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "added user %s\n", user.Name)
+		}
+		token, err := server.IssueLoginLink(ctx, st, user.ID, 0, server.LoginLinkTTL, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Println(cfg.publicURL + server.PathLoginLink + token)
+		fmt.Fprintf(os.Stderr, "logs in as %s, single use, expires in %s\n", user.Name, server.LoginLinkTTL)
+		return nil
+	}
+	return errors.New(usage)
+}
 
 func tokenCmd(cfg config, args []string) error {
 	if len(args) == 0 || args[0] != "create" {

@@ -241,3 +241,7 @@ table.t td { padding: 8px; border-top: 1px solid var(--line2); vertical-align: t
 @media (max-width: 680px) {
   .tl { min-width: 0; grid-template-columns: 64px minmax(0, 1fr); }
 }
+.row.tight { gap: 8px; align-items: center; }
+.ok-msg { color: var(--ok-fg); }
+.card.note { border-color: var(--info, var(--line)); }
+header.top a.sub.on { color: var(--fg); }

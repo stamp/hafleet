@@ -32,8 +32,11 @@ var schemaV3 string
 //go:embed schema_v4.sql
 var schemaV4 string
 
+//go:embed schema_v5.sql
+var schemaV5 string
+
 // latestVersion is the schema version this server writes.
-const latestVersion = 4
+const latestVersion = 5
 
 // Store is a SQLite-backed store.Store.
 type Store struct {
@@ -97,7 +100,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	for _, m := range []struct {
 		version int
 		sql     string
-	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}} {
+	}{{1, schemaV1}, {2, schemaV2}, {3, schemaV3}, {4, schemaV4}, {5, schemaV5}} {
 		if version >= m.version {
 			continue
 		}
@@ -720,3 +723,147 @@ func (s *Store) Backup(ctx context.Context, path string) error {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// --- users ------------------------------------------------------------------
+
+const userColumns = "id, name, handle, created_at, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id)"
+
+func scanUser(sc interface{ Scan(...any) error }) (store.User, error) {
+	var u store.User
+	var created int64
+	if err := sc.Scan(&u.ID, &u.Name, &u.Handle, &created, &u.Passkeys); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return u, store.ErrNotFound
+		}
+		return u, err
+	}
+	u.CreatedAt = fromTS(created)
+	return u, nil
+}
+
+func (s *Store) ListUsers(ctx context.Context) ([]store.User, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+userColumns+" FROM users ORDER BY name COLLATE NOCASE")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetUser(ctx context.Context, id int64) (store.User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE id = ?", id))
+}
+
+func (s *Store) GetUserByHandle(ctx context.Context, handle []byte) (store.User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE handle = ?", handle))
+}
+
+func (s *Store) CreateUser(ctx context.Context, name string, handle []byte, now time.Time) (store.User, error) {
+	res, err := s.db.ExecContext(ctx, "INSERT INTO users (name, handle, created_at) VALUES (?, ?, ?)", name, handle, ts(now))
+	if isUnique(err) {
+		return store.User{}, store.ErrConflict
+	}
+	if err != nil {
+		return store.User{}, err
+	}
+	id, _ := res.LastInsertId()
+	return store.User{ID: id, Name: name, Handle: handle, CreatedAt: fromTS(ts(now))}, nil
+}
+
+func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM users WHERE id = ?", id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListPasskeys(ctx context.Context, userID int64) ([]store.Passkey, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT id, user_id, data, created_at, last_used FROM passkeys WHERE user_id = ? ORDER BY created_at", userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.Passkey
+	for rows.Next() {
+		var p store.Passkey
+		var data string
+		var created int64
+		var used sql.NullInt64
+		if err := rows.Scan(&p.ID, &p.UserID, &data, &created, &used); err != nil {
+			return nil, err
+		}
+		p.Data, p.CreatedAt = []byte(data), fromTS(created)
+		if used.Valid {
+			t := fromTS(used.Int64)
+			p.LastUsed = &t
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AddPasskey(ctx context.Context, p store.Passkey) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO passkeys (id, user_id, data, created_at) VALUES (?, ?, ?, ?)",
+		p.ID, p.UserID, string(p.Data), ts(p.CreatedAt))
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	return err
+}
+
+func (s *Store) UpdatePasskey(ctx context.Context, id string, data []byte, used time.Time) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE passkeys SET data = ?, last_used = ? WHERE id = ?", string(data), ts(used), id)
+	return err
+}
+
+func (s *Store) DeletePasskey(ctx context.Context, userID int64, id string) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM passkeys WHERE id = ? AND user_id = ?", id, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) CreateLoginLink(ctx context.Context, hash []byte, userID, createdBy int64, expires, now time.Time) error {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM login_links WHERE expires_at <= ?", ts(now)); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		"INSERT INTO login_links (hash, user_id, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+		hash, userID, createdBy, ts(now), ts(expires))
+	return err
+}
+
+func (s *Store) PeekLoginLink(ctx context.Context, hash []byte, now time.Time) (store.User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+
+		" FROM users WHERE id = (SELECT user_id FROM login_links WHERE hash = ? AND expires_at > ?)", hash, ts(now)))
+}
+
+func (s *Store) UseLoginLink(ctx context.Context, hash []byte, now time.Time) (store.User, error) {
+	var id int64
+	// DELETE … RETURNING: a link works once, also with concurrent requests.
+	err := s.db.QueryRowContext(ctx, "DELETE FROM login_links WHERE hash = ? AND expires_at > ? RETURNING user_id", hash, ts(now)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.User{}, store.ErrNotFound
+	}
+	if err != nil {
+		return store.User{}, err
+	}
+	return s.GetUser(ctx, id)
+}

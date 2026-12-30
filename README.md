@@ -74,7 +74,8 @@ Names and tags can be changed on the host page later.
 | `HAFLEET_INSECURE_COOKIES` | `false` | `true` lets you log in over plain HTTP (local testing). Without it the browser drops the Secure session cookie on HTTP, and the login page says so |
 | `HAFLEET_AGENT_URL` | `HAFLEET_PUBLIC_URL` | Address agents reach the server on, used in onboarding links; set it when agents use a separate domain |
 | `HAFLEET_TRUSTED_PROXIES` | – | Reverse proxies whose `X-Forwarded-For` is trusted, as CIDRs or `private`. Used for client addresses in logs and login limits |
-| `HAFLEET_PUBLIC_URL` | – | The portal's URL, used for links in notifications |
+| `HAFLEET_PUBLIC_URL` | – | The portal's URL, used for links in notifications and login links. Passkeys need it: they belong to this address |
+| `HAFLEET_TOKEN_LOGIN` | `on` | `off` stops the admin token from logging in to the portal (and ends such sessions). It keeps working for the API |
 | `HAFLEET_DIGEST_TIME` | `07:00` | Local time of the daily summary; `off` disables it |
 | `HAFLEET_TIMEZONE` | `UTC` | Time zone for the digest, e.g. `Europe/Stockholm` |
 | `HAFLEET_REGISTRY_CHECK` | on | `off` stops checking registries for newer images |
@@ -101,6 +102,35 @@ the backup directory.
 ## Portal
 
 Open the server URL and log in with `HAFLEET_ADMIN_TOKEN`.
+
+### Users, passkeys and login links
+
+People log in with a **passkey** (face, fingerprint or screen lock), or
+with a **login link**:
+
+1. Under **Settings → Users**, add a user by name. You get a link such as
+   `https://hafleet.example.se/in/<code>` to send them. It works once and
+   for 24 hours.
+2. Opening the link shows who it logs in; the button logs in. (Link
+   previews in chat apps do not use it up.)
+3. After that the portal offers to add a passkey. Next time, **Log in with
+   a passkey** is enough.
+
+For a new phone or computer, anyone logged in can create a new link for a
+user with **Login link**, also for themselves. **Account** (your name in
+the menu) lists your passkeys and lets you add or remove them. Deleting a
+user ends their sessions and their passkeys stop working.
+
+Passkeys need `HAFLEET_PUBLIC_URL` and HTTPS (or `localhost`). To get the
+first user in from the command line:
+
+```sh
+docker compose exec hafleet hafleet-server user link Stamp
+```
+
+When everyone has a passkey, `HAFLEET_TOKEN_LOGIN=off` removes the admin
+token from the login page. It still works for the API, and `user link`
+still gets you in if all passkeys are lost.
 
 - **Fleet** lists all hosts, worst first, with online, updates, backup and
   health columns, summary tiles and a tag filter.
@@ -431,10 +461,14 @@ agent uses locally (HA token, restic password) are never sent.
 - Image references come from agents, so the server only contacts the
   registries in `HAFLEET_REGISTRIES`, and never connects to loopback,
   private, link-local or Tailscale addresses for them.
-- Ten failed logins or admin API calls from one address block it for
-  15 minutes. Portal sessions last 7 days; "Log out everywhere" at the
-  bottom of each page ends all of them. Changing `HAFLEET_ADMIN_TOKEN`
-  does the same.
+- Ten failed logins (token, passkey or login link) or admin API calls
+  from one address block it for 15 minutes. Portal sessions last 7 days;
+  "Log out everywhere" under Settings ends all of them. Changing
+  `HAFLEET_ADMIN_TOKEN` does the same.
+- Login links are single use, expire after 24 hours and are stored only
+  as hashes. Passkey logins check the sign counter and refuse a passkey
+  that seems cloned. Passkey and link endpoints only take requests from
+  the portal's own origin.
 - The example Caddyfile sends HSTS. The Linux agent runs without
   capabilities and with `no-new-privileges`, but as root, so it can read
   root-owned files on the host (needed for backups and the host SBOM).

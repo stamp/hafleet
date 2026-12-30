@@ -1,0 +1,31 @@
+{{template "head" .}}
+<h1>Account</h1>
+{{if .Me.Admin}}
+<section class="card stack">
+  <p>You are logged in with the <strong>admin token</strong>, which is not a person and has no passkeys.</p>
+  <p class="sub">Add yourself as a user under <a href="/settings#users">Settings</a>, open the login link it gives you, and add a passkey there. {{if not .Passkeys}}Passkeys also need <code>HAFLEET_PUBLIC_URL</code>.{{end}}</p>
+</section>
+{{else}}
+{{if .Welcome}}<section class="card note stack">
+  <h2>Welcome, {{.Me.Name}}</h2>
+  <p>Add a passkey, so you log in with your face, fingerprint or screen lock next time. Without one you need a new login link when you are logged out.</p>
+</section>{{end}}
+{{if .Added}}<p class="ok-msg" role="status">Passkey added.</p>{{end}}
+<section class="card stack">
+  <div class="card-head"><h2>Your passkeys</h2><span class="sub">{{.Me.Name}}</span></div>
+  {{range .Keys}}
+  <div class="row between listrow">
+    <div>Added {{ts (ptr .CreatedAt)}}<br><span class="sub small">{{with .LastUsed}}Last used {{ts .}}{{else}}Not used yet{{end}}</span></div>
+    <form method="post" action="/account/passkeys/{{.ID}}/delete" data-confirm="Remove this passkey? It can no longer be used to log in."><button class="btn small ghost">Remove</button></form>
+  </div>
+  {{else}}<p class="muted">You have no passkey yet.</p>{{end}}
+  {{if .Passkeys}}
+  <div><button class="btn{{if not .Keys}} primary{{end}}" type="button" data-passkey-register>Add a passkey</button></div>
+  <p class="error" data-passkey-error hidden></p>
+  <p class="sub small" data-passkey-unsupported hidden>This browser cannot create passkeys (an in-app browser, for example). Open the portal in Chrome, Safari or Firefox and add one there.</p>
+  {{else}}<p class="sub">{{.PasskeyError}}.</p>{{end}}
+  <p class="sub small">Using another device? Create a login link for yourself under <a href="/settings#users">Settings</a> and open it there.</p>
+</section>
+{{end}}
+<script src="/static/passkey.js" defer></script>
+{{template "foot" .Version}}

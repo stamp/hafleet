@@ -6,19 +6,33 @@
 <title>Log in · hafleet</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/passkey.js" defer></script>
 </head>
 <body>
 <main class="login">
   <div class="brand"><img src="/static/logo.svg" alt="">hafleet</div>
-  <form method="post" action="/login" class="card">
-    <label class="field"><span>Admin token</span>
-      <input type="password" name="token" autocomplete="current-password" required autofocus>
-    </label>
-    {{if .Error}}<p class="error">Wrong token.</p>{{end}}
+  <div class="card stack">
+    {{if .Passkeys}}
+    <button class="btn primary" type="button" data-passkey-login>Log in with a passkey</button>
+    <p class="error" data-passkey-error hidden></p>
+    <p class="sub small" data-passkey-unsupported hidden>This browser cannot use passkeys (an in-app browser, for example). Open the portal in Chrome, Safari or Firefox.</p>
+    <p class="sub small">No passkey here? Ask someone who can log in for a login link.</p>
+    {{end}}
     {{if .Limited}}<p class="error">Too many failed attempts. Try again in 15 minutes.</p>{{end}}
-    {{if .Cookie}}<p class="error">The token was right, but the browser did not keep the session cookie. The portal is probably served over plain HTTP: use HTTPS, or set <code>HAFLEET_INSECURE_COOKIES=true</code> on the server for local testing.</p>{{end}}
-    <button class="btn primary" type="submit">Log in</button>
-  </form>
+    {{if .Cookie}}<p class="error">You were logged in, but the browser did not keep the session cookie. The portal is probably served over plain HTTP: use HTTPS, or set <code>HAFLEET_INSECURE_COOKIES=true</code> on the server for local testing.</p>{{end}}
+    {{if .TokenLogin}}
+    <details{{if or .Error (not .Passkeys)}} open{{end}}>
+      <summary class="sub">{{if .Passkeys}}Log in with the admin token{{else}}Admin token{{end}}</summary>
+      <form method="post" action="/login" class="stack tight">
+        <label class="field"><span>Admin token</span>
+          <input type="password" name="token" autocomplete="current-password" required{{if not .Passkeys}} autofocus{{end}}>
+        </label>
+        {{if .Error}}<p class="error">Wrong token.</p>{{end}}
+        <button class="btn{{if not .Passkeys}} primary{{end}}" type="submit">Log in</button>
+      </form>
+    </details>
+    {{end}}
+  </div>
   <p class="muted small">hafleet {{.Version}}</p>
 </main>
 </body>
