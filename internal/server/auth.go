@@ -475,7 +475,8 @@ func (s *Server) loginLinkUse(w http.ResponseWriter, r *http.Request) {
 	u, err := s.store.UseLoginLink(r.Context(), linkHash(r.PathValue("token")), s.now())
 	if err != nil {
 		s.logins.Fail(ip)
-		http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		s.renderStatus(w, http.StatusGone, "loginlink.html", map[string]any{"Valid": false})
 		return
 	}
 	s.logins.Reset(ip)
